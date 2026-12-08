@@ -361,6 +361,7 @@ describe('中文資料：表格與圖表', () => {
   it('分析附屬的圖表（平均數圖、Q-Q 圖、殘差圖、陡坡圖）可產生', async () => {
     const cases: [string, AnalysisOptions['slots'], AnalysisOptions['opts']][] = [
       ['ttestIS', { vars: ['期中考'], group: ['性別'] }, { plots: true, qq: true }],
+      ['descriptives', { vars: ['期中考', '地區'], splitBy: [] }, { hist: true, dens: true, box: true, bar: true }],
       ['anovaOneW', { deps: ['期中考'], group: ['地區'] }, { descPlot: true }],
       ['linReg', { dep: ['期末考'], covs: ['期中考'], factors: [], covs2: [], factors2: [] }, { qqPlot: true, resPlots: true }],
       ['efa', { vars: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] }, { screePlot: true }],
@@ -368,7 +369,13 @@ describe('中文資料：表格與圖表', () => {
     for (const [id, slots, opts] of cases) {
       const res = await run(id, slots, opts);
       expect(res.ok, id).toBe(true);
-      expect(images(res.ok ? res.items : []).length, id).toBeGreaterThan(0);
+      const svgs = images(res.ok ? res.items : []);
+      expect(svgs.length, id).toBeGreaterThan(0);
+      // jmv 繪製的圖也採灰階
+      for (const svg of svgs) {
+        const colours = [...svg.matchAll(/(?:fill|stroke): (#[0-9A-Fa-f]{6})/g)].map((m) => m[1].toUpperCase());
+        for (const c of colours) expect(c.slice(1, 3) === c.slice(3, 5) && c.slice(3, 5) === c.slice(5, 7), `${id} 顏色 ${c}`).toBe(true);
+      }
     }
   });
 

@@ -7,6 +7,7 @@ import { WebREngineBase } from './webr-core';
 interface Manifest {
   bytes: number;
   parts: string[];
+  metadata: string;
   r: string;
   packages: Record<string, string>;
 }
@@ -48,22 +49,16 @@ export class BrowserWebREngine extends WebREngineBase {
         return buf;
       }),
     );
-    await ready;
     onProgress?.({ stage: 'unpack' });
-    for (let i = 0; i < parts.length; i++) {
-      await this.webR.FS.writeFile(`/tmp/rlib.part${String(i).padStart(2, '0')}`, parts[i]);
-    }
-    await this.webR.evalRVoid(`
-      local({
-        parts <- sort(list.files('/tmp', pattern = '^rlib\\\\.part', full.names = TRUE))
-        out <- file('/tmp/rlib.tar.gz', 'wb')
-        for (p in parts) { writeBin(readBin(p, 'raw', file.size(p)), out); unlink(p) }
-        close(out)
-        untar('/tmp/rlib.tar.gz', exdir = '/home/web_user', tar = 'internal')
-        unlink('/tmp/rlib.tar.gz')
-        .libPaths(c('/home/web_user/rlib', .libPaths()))
-      })
-    `);
+    const metadata = await (await fetch(`${base}rlib/${manifest.metadata}`, { cache: 'no-cache' })).json();
+    // 以瀏覽器原生的 gzip 解壓，得到檔案系統映像（Blob），再由 webR 以 WORKERFS 掛載。
+    // 檔案內容在 R 讀取時才從 Blob 取出，不需要先解開成上萬個檔案。
+    const stream = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const blob = await new Response(stream).blob();
+    await ready;
+    await this.webR.FS.mkdir('/home/web_user/rlib');
+    await this.webR.FS.mount('WORKERFS', { packages: [{ metadata, blob }] }, '/home/web_user/rlib');
+    await this.webR.evalRVoid(`.libPaths(c('/home/web_user/rlib', .libPaths()))`);
     return runtimeSource;
   }
 }

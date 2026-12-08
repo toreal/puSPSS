@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ANALYSES, MENUS } from '../analyses/defs';
+import { ANALYSES, ANALYZE_GROUPS, CHART_MENU } from '../analyses/defs';
 import {
   PROJECT_EXT,
   datasetFromSav,
@@ -42,6 +42,7 @@ interface MenuItem {
   disabled?: boolean;
   separator?: boolean;
   tag?: string;
+  children?: MenuItem[];
 }
 
 function Menu(props: { label: string; items: MenuItem[]; open: boolean; onToggle: (open: boolean) => void; onHover: () => void }) {
@@ -55,6 +56,32 @@ function Menu(props: { label: string; items: MenuItem[]; open: boolean; onToggle
           {props.items.map((it, i) =>
             it.separator ? (
               <li key={i} role="separator" className="sep" />
+            ) : it.children ? (
+              <li key={i} role="none" className="has-sub">
+                <button role="menuitem" aria-haspopup="menu">
+                  <span>{it.label}</span>
+                  <span className="kbd" aria-hidden="true">
+                    ▸
+                  </span>
+                </button>
+                <ul className="menu-list sub" role="menu" aria-label={it.label}>
+                  {it.children.map((c, j) => (
+                    <li key={j} role="none">
+                      <button
+                        role="menuitem"
+                        disabled={c.disabled}
+                        onClick={() => {
+                          props.onToggle(false);
+                          c.onClick?.();
+                        }}
+                      >
+                        <span>{c.label}</span>
+                        {c.tag && <span className="tag">{c.tag}</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </li>
             ) : (
               <li key={i} role="none">
                 <button
@@ -205,6 +232,12 @@ export function App() {
     }
   });
 
+  const analysisItem = (d: (typeof ANALYSES)[number]): MenuItem => ({
+    label: d.menuLabel ?? d.title,
+    tag: d.titleEn,
+    disabled: !hasData,
+    onClick: () => store.addAnalysis(d.id),
+  });
   const transforms = store.ds.vars.filter((v) => v.transform);
   const menus: { label: string; items: MenuItem[] }[] = [
     {
@@ -261,17 +294,12 @@ export function App() {
           ),
       ],
     },
-    ...MENUS.map((m) => ({
-      label: m,
-      items: ANALYSES.filter((d) => d.menu === m).map(
-        (d): MenuItem => ({
-          label: d.title,
-          tag: d.titleEn,
-          disabled: !hasData,
-          onClick: () => store.addAnalysis(d.id),
-        }),
-      ),
-    })),
+    {
+      // SPSS 的「分析」選單階層
+      label: '分析',
+      items: ANALYZE_GROUPS.map((g): MenuItem => ({ label: g, children: ANALYSES.filter((d) => d.menu === g).map(analysisItem) })),
+    },
+    { label: CHART_MENU, items: ANALYSES.filter((d) => d.menu === CHART_MENU).map(analysisItem) },
   ];
 
   const startDrag = (e: React.MouseEvent) => {

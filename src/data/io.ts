@@ -229,7 +229,7 @@ export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: 
     app,
     dataset: p.ds,
     filter: p.filter,
-    blocks: p.blocks.map((b) => (b.kind === 'analysis' ? { kind: b.kind, id: b.id, defId: b.defId, options: b.options, result: b.result, status: 'idle', error: b.error } : b)),
+    blocks: p.blocks.map((b) => (b.kind === 'analysis' ? { kind: b.kind, id: b.id, defId: b.defId, options: b.options, result: b.result, status: 'idle', error: b.error, captions: b.captions } : b)),
     settings: p.settings,
   };
   return JSON.stringify(file);

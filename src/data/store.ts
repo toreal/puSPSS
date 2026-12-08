@@ -4,7 +4,7 @@ import { friendlyError, type FriendlyError } from '../analyses/errors';
 import type { AnalysisOptions } from '../analyses/types';
 import type { ComputeEngine, EngineInfo, EngineVarMeta, ProgressEvent, RunResult } from '../engine/types';
 import { DEFAULT_FORMAT, type FormatSettings } from '../results/format';
-import { ExprError } from './expr';
+import { ExprError, parseDate } from './expr';
 import {
   MAX_ROWS,
   MAX_VARS,
@@ -30,6 +30,8 @@ export interface AnalysisBlock {
   status: 'idle' | 'running' | 'stale' | 'incomplete';
   message?: string;
   error?: FriendlyError;
+  /** 使用者改寫的圖表標題：原始標題（或圖名） -> 新標題 */
+  captions?: Record<string, string>;
 }
 
 export interface TextBlock {
@@ -463,8 +465,10 @@ export class Store {
       return (e as Error).message;
     }
     const numeric = values.every((x) => x === null || typeof x === 'number');
+    const isDate = !numeric && values.some((x) => x !== null) && values.every((x) => x === null || parseDate(x) !== null);
+    const textType = isDate ? ('date' as const) : ('text' as const);
     if (existingId) {
-      const vars = this.ds.vars.map((v) => (v.id === existingId ? { ...v, ...extra, name: name.trim(), transform, type: numeric ? ('numeric' as const) : ('text' as const) } : v));
+      const vars = this.ds.vars.map((v) => (v.id === existingId ? { ...v, ...extra, name: name.trim(), transform, type: numeric ? ('numeric' as const) : textType } : v));
       this.commit({ vars, cols: { ...this.ds.cols, [existingId]: values } });
       return null;
     }
@@ -473,7 +477,7 @@ export class Store {
     const v = this.addVariable(
       {
         name: name.trim(),
-        type: numeric ? 'numeric' : 'text',
+        type: numeric ? 'numeric' : textType,
         measure: !numeric ? 'nominal' : transform.kind === 'recode' && distinct < 10 ? 'nominal' : transform.kind === 'reverse' ? 'ordinal' : 'continuous',
         decimals: allInt ? 0 : 2,
         transform,
@@ -562,6 +566,18 @@ export class Store {
     const old = this.blockTimers.get(id);
     if (old) clearTimeout(old);
     this.blockTimers.set(id, setTimeout(() => void this.runBlock(id), 250));
+  }
+
+  /** 改寫圖表標題；傳入空字串則恢復原本的標題 */
+  setCaption(id: string, key: string, text: string) {
+    const b = this.block(id);
+    if (!b || b.kind !== 'analysis') return;
+    const captions = { ...(b.captions ?? {}) };
+    if (text.trim()) captions[key] = text.trim();
+    else delete captions[key];
+    this.patchBlock(id, { captions });
+    this.dirty = true;
+    this.emit();
   }
 
   private patchBlock(id: string, patch: Partial<AnalysisBlock>) {

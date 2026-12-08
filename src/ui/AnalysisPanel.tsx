@@ -1,5 +1,5 @@
 // 分析對話框：完全由宣告式定義 (AnalysisDef) 產生，選項變更後結果即時重算。
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { ANALYSIS_BY_ID, optionEnabled } from '../analyses/defs';
 import type { AnalysisDef, OptionDef, SlotDef } from '../analyses/types';
 import type { Variable } from '../data/model';
@@ -96,6 +96,29 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [hint, setHint] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
+
+  // 拖放：資料以自訂 MIME 傳遞，內容為 { names, from }；from 是來源欄位名稱（從可用清單拖出時為 null）
+  const DND = 'application/x-pustat-vars';
+  const startDrag = (e: React.DragEvent, names: string[], from: string | null) => {
+    e.dataTransfer.setData(DND, JSON.stringify({ names, from }));
+    e.dataTransfer.setData('text/plain', names.join(', '));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+  const readDrag = (e: React.DragEvent): { names: string[]; from: string | null } | null => {
+    try {
+      const raw = e.dataTransfer.getData(DND);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+  const allowDrop = (e: React.DragEvent, key: string) => {
+    if (!e.dataTransfer.types.includes(DND)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOver !== key) setDragOver(key);
+  };
 
   const usedIn = (slot: SlotDef): string[] => {
     const val = block.options.slots[slot.name] ?? [];
@@ -179,7 +202,21 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
         <div className="apanel-vars">
           <div className="avail">
             <input type="search" placeholder="搜尋變數…" aria-label="搜尋變數" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <ul className="varlist" role="listbox" aria-label="可用變數" aria-multiselectable="true">
+            <ul
+              className={`varlist${dragOver === '' ? ' drop' : ''}`}
+              role="listbox"
+              aria-label="可用變數"
+              aria-multiselectable="true"
+              onDragOver={(e) => allowDrop(e, '')}
+              onDragLeave={() => setDragOver(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(null);
+                const d = readDrag(e);
+                const src = d?.from ? def.slots.find((x) => x.name === d.from) : undefined;
+                if (d && src) for (const n of d.names) removeFrom(src, n);
+              }}
+            >
               {list.map((v) => {
                 const usable = def.slots.some((s) => accepts(s, v));
                 const sel = picked.includes(v.name);
@@ -189,8 +226,10 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                     role="option"
                     aria-selected={sel}
                     tabIndex={0}
+                    draggable={usable}
+                    onDragStart={(e) => startDrag(e, sel && picked.length > 1 ? picked : [v.name], null)}
                     className={`${sel ? 'sel' : ''}${usable ? '' : ' unusable'}`}
-                    title={`${v.label || v.name}${usable ? '（按兩下加入）' : '（測量尺度不符合這項分析的任何欄位）'}`}
+                    title={`${v.label || v.name}${usable ? '（按兩下或拖曳加入）' : '（測量尺度不符合這項分析的任何欄位）'}`}
                     onClick={(e) => setPicked(e.metaKey || e.ctrlKey ? (sel ? picked.filter((n) => n !== v.name) : [...picked, v.name]) : [v.name])}
                     onDoubleClick={() => {
                       const s = firstSlotFor(v);
@@ -236,7 +275,25 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                     </span>
                   </div>
                   {slot.hint && <div className="hint">{slot.hint}</div>}
-                  <ul className={`slot-box${slot.multiple ? ' multi' : ''}`} aria-label={slot.label}>
+                  <ul
+                    className={`slot-box${slot.multiple ? ' multi' : ''}${dragOver === slot.name ? ' drop' : ''}`}
+                    aria-label={slot.label}
+                    onDragOver={(e) => allowDrop(e, slot.name)}
+                    onDragLeave={() => setDragOver(null)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOver(null);
+                      const d = readDrag(e);
+                      if (!d || d.from === slot.name) return;
+                      const okNames = d.names.filter((n) => {
+                        const v = store.varByName(n);
+                        return v && accepts(slot, v);
+                      });
+                      addTo(slot, d.names);
+                      const src = d.from ? def.slots.find((x) => x.name === d.from) : undefined;
+                      if (src && src.kind !== 'pairs') for (const n of okNames) removeFrom(src, n);
+                    }}
+                  >
                     {slot.kind === 'pairs'
                       ? (val as Pair[]).map((p, i) => (
                           <li key={i}>
@@ -251,7 +308,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                       : (val as string[]).map((n, i) => {
                           const v = store.varByName(n);
                           return (
-                            <li key={n}>
+                            <li key={n} draggable onDragStart={(e) => startDrag(e, [n], slot.name)}>
                               {v && <MeasureBadge measure={v.measure} />}
                               <span className="vn">{n}</span>
                               {slot.multiple && (val as string[]).length > 1 && (
@@ -270,7 +327,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                             </li>
                           );
                         })}
-                    {(val as unknown[]).length === 0 && <li className="empty">{slot.kind === 'pairs' ? '依序選兩個變數組成一對' : '選取左側變數後按 ➜，或直接按兩下'}</li>}
+                    {(val as unknown[]).length === 0 && <li className="empty">{slot.kind === 'pairs' ? '依序選兩個變數組成一對' : '把左側變數拖曳到這裡，或選取後按 ➜、直接按兩下'}</li>}
                   </ul>
                 </div>
               );

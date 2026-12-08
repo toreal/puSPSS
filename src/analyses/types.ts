@@ -78,7 +78,10 @@ export type Built =
  */
 export interface AnalysisDef {
   id: string;
-  menu: '描述統計' | 't 檢定' | '變異數分析' | '相關與迴歸' | '量表與因素' | '類別資料' | '圖表';
+  /** 選單分組（SPSS 的「分析」選單階層）；圖表為「統計圖」 */
+  menu: string;
+  /** 選單上顯示的名稱（SPSS 的用語）；未提供時用 title */
+  menuLabel?: string;
   title: string;
   titleEn: string;
   /** jmv 函數名稱；圖表為 null */

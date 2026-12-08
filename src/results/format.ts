@@ -209,6 +209,14 @@ function translateNoteHtml(lang: TermLang) {
   };
 }
 
+/** 圖表標題：使用者改寫的優先，其次是變數標籤，再其次是翻譯後的原標題 */
+export function imageCaption(image: { title: string; name: string }, st: FormatSettings, labels: Record<string, string>, captions?: Record<string, string>): string {
+  const own = captions?.[image.title || image.name];
+  if (own) return own;
+  if (!image.title) return '';
+  return st.showLabels && labels[image.title] ? labels[image.title] : tr(image.title, st.termLang);
+}
+
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

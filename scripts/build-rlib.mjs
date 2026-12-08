@@ -71,18 +71,63 @@ const info = JSON.parse(
 );
 
 const tar = fs.readFileSync(path.join(cacheDir, 'rlib.tar'));
-const gz = zlib.gzipSync(tar, { level: 9 });
+
+// 瀏覽器用的檔案系統映像：把所有檔案內容接成一個 blob，另附每個檔案的位移表。
+// webR 以 WORKERFS 直接掛載這個 blob，不必在瀏覽器裡解 tar（省下數秒與一份記憶體）。
+// 格式與 Emscripten file_packager 的 --separate-metadata 相同。
+function untar(buf) {
+  const files = [];
+  const str = (b) => {
+    const i = b.indexOf(0);
+    return b.subarray(0, i < 0 ? b.length : i).toString('utf8');
+  };
+  let pos = 0;
+  let longName = null;
+  while (pos + 512 <= buf.length) {
+    const h = buf.subarray(pos, pos + 512);
+    if (h.every((x) => x === 0)) break;
+    const size = parseInt(str(h.subarray(124, 136)).trim() || '0', 8);
+    const type = String.fromCharCode(h[156] || 48);
+    let name = str(h.subarray(0, 100));
+    const prefix = str(h.subarray(345, 500));
+    if (prefix) name = prefix + '/' + name;
+    const body = buf.subarray(pos + 512, pos + 512 + size);
+    if (type === 'L') longName = str(body);
+    else {
+      if (longName) {
+        name = longName;
+        longName = null;
+      }
+      if (type === '0') files.push({ name, body });
+      else if (type !== '5') throw new Error(`tar 內有不支援的項目類型 ${type}: ${name}`);
+    }
+    pos += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+const entries = untar(tar);
+const meta = { files: [], remote_package_size: 0 };
+let offset = 0;
+for (const e of entries) {
+  // tar 內的路徑是 rlib/<套件>/...；映像掛在 /home/web_user/rlib，所以去掉開頭的 rlib
+  meta.files.push({ filename: e.name.replace(/^rlib/, ''), start: offset, end: offset + e.body.length });
+  offset += e.body.length;
+}
+meta.remote_package_size = offset;
+const image = Buffer.concat(entries.map((e) => e.body));
+const gz = zlib.gzipSync(image, { level: 9 });
 for (const f of fs.readdirSync(outDir)) fs.rmSync(path.join(outDir, f));
 const parts = [];
 for (let i = 0, n = 0; i < gz.length; i += PART, n++) {
-  const name = `rlib.tar.gz.${String(n).padStart(2, '0')}`;
+  const name = `rlib.data.gz.${String(n).padStart(2, '0')}`;
   fs.writeFileSync(path.join(outDir, name), gz.subarray(i, i + PART));
   parts.push(name);
 }
+fs.writeFileSync(path.join(outDir, 'rlib.metadata.json'), JSON.stringify(meta));
 fs.writeFileSync(
   path.join(outDir, 'manifest.json'),
-  JSON.stringify({ built: new Date().toISOString(), bytes: gz.length, tarBytes: tar.length, parts, ...info }, null, 2),
+  JSON.stringify({ built: new Date().toISOString(), bytes: gz.length, imageBytes: image.length, files: entries.length, parts, metadata: 'rlib.metadata.json', ...info }, null, 2),
 );
-console.log(`套件 ${Object.keys(info.packages).length} 個；tar ${(tar.length / 1e6).toFixed(1)} MB；gzip ${(gz.length / 1e6).toFixed(1)} MB，${parts.length} 個分片`);
-
+console.log(`套件 ${Object.keys(info.packages).length} 個、檔案 ${entries.length} 個；映像 ${(image.length / 1e6).toFixed(1)} MB；gzip ${(gz.length / 1e6).toFixed(1)} MB，${parts.length} 個分片`);
 process.exit(0);

@@ -2,21 +2,22 @@
 import { ANALYSIS_BY_ID, rSyntax } from '../analyses/defs';
 import type { Block, Settings } from '../data/store';
 import type { RItem } from '../engine/types';
-import { tableToHtml, toDisplay } from './format';
+import { imageCaption, tableToHtml, toDisplay } from './format';
 import { tr } from './i18n';
 import { blobToDataUrl, fixSvg, svgToPng } from './svg';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-async function itemsHtml(items: RItem[], st: Settings, labels: Record<string, string>, png: boolean, depth: number): Promise<string> {
+async function itemsHtml(items: RItem[], st: Settings, labels: Record<string, string>, png: boolean, depth: number, captions?: Record<string, string>): Promise<string> {
   const out: string[] = [];
   for (const it of items) {
     if (it.type === 'table') out.push(tableToHtml(toDisplay(it, st, labels)));
     else if (it.type === 'group') {
       if (it.title) out.push(`<h${Math.min(6, depth)} style="font-size:12pt;margin:12pt 0 4pt;">${esc(tr(it.title, st.termLang))}</h${Math.min(6, depth)}>`);
-      out.push(await itemsHtml(it.items, st, labels, png, depth + 1));
+      out.push(await itemsHtml(it.items, st, labels, png, depth + 1, captions));
     } else if (it.type === 'image') {
-      const title = it.title ? `<p style="font-style:italic;margin:8pt 0 2pt;">${esc(labels[it.title] && st.showLabels ? labels[it.title] : tr(it.title, st.termLang))}</p>` : '';
+      const cap = imageCaption(it, st, labels, captions);
+      const title = cap ? `<p style="font-style:italic;margin:8pt 0 2pt;">${esc(cap)}</p>` : '';
       if (png) {
         const url = await blobToDataUrl(await svgToPng(it.svg, it.width, it.height));
         out.push(`${title}<p><img src="${url}" width="${it.width}" height="${it.height}" alt="${esc(it.title || '圖表')}"></p>`);
@@ -42,7 +43,7 @@ export async function reportHtml(blocks: Block[], st: Settings, labels: Record<s
       parts.push(`<p style="color:#a00;">${esc(b.error?.message ?? '分析無法完成')}</p>`);
       continue;
     }
-    parts.push(await itemsHtml(b.result.items, st, labels, mode === 'word', 3));
+    parts.push(await itemsHtml(b.result.items, st, labels, mode === 'word', 3, b.captions));
     if (st.showSyntax) {
       const syn = rSyntax(def, b.options);
       if (syn) parts.push(`<pre style="font-family:Consolas,monospace;font-size:10pt;background:#f4f4f4;padding:6pt;">${esc(syn)}</pre>`);

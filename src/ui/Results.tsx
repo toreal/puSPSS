@@ -6,7 +6,7 @@ import { download } from '../data/io';
 import type { AnalysisBlock, Settings, TextBlock } from '../data/store';
 import type { RImage, RItem, RTable } from '../engine/types';
 import { reportHtml } from '../results/export';
-import { tableToHtml, tableToText, toDisplay } from '../results/format';
+import { imageCaption, tableToHtml, tableToText, toDisplay } from '../results/format';
 import { tr } from '../results/i18n';
 import { fixSvg, svgDataUrl, svgToPng } from '../results/svg';
 import { useStore } from './hooks';
@@ -95,9 +95,14 @@ const TableView = memo(function TableView({ table, st, labels }: { table: RTable
   );
 });
 
-function ImageView({ image, st, labels, name }: { image: RImage; st: Settings; labels: Record<string, string>; name: string }) {
+function ImageView({ image, st, labels, name, blockId, captions }: { image: RImage; st: Settings; labels: Record<string, string>; name: string; blockId: string; captions?: Record<string, string> }) {
   const store = useStore();
-  const title = image.title ? (st.showLabels && labels[image.title] ? labels[image.title] : tr(image.title, st.termLang)) : '';
+  const [editing, setEditing] = useState(false);
+  const title = imageCaption(image, st, labels, captions);
+  const commit = (text: string) => {
+    setEditing(false);
+    if (text.trim() !== title) store.setCaption(blockId, image.title || image.name, text);
+  };
   const base = `${name}${title ? '_' + title : ''}`.replace(/[\\/:*?"<>|\s]+/g, '_');
   return (
     <figure className="rimage">
@@ -133,23 +138,50 @@ function ImageView({ image, st, labels, name }: { image: RImage; st: Settings; l
           另存 SVG
         </button>
       </div>
-      {title && <figcaption>{title}</figcaption>}
+      {editing ? (
+        <input
+          className="caption-edit"
+          aria-label="圖表標題"
+          autoFocus
+          defaultValue={title}
+          onClick={(e) => e.stopPropagation()}
+          onBlur={(e) => commit(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit((e.target as HTMLInputElement).value);
+            else if (e.key === 'Escape') setEditing(false);
+          }}
+        />
+      ) : (
+        <figcaption
+          className={title ? 'editable' : 'editable empty'}
+          role="button"
+          tabIndex={0}
+          title="按一下修改圖表標題（清空可恢復原標題）"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(true);
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && setEditing(true)}
+        >
+          {title || '加上圖表標題…'}
+        </figcaption>
+      )}
       <img src={svgDataUrl(image.svg)} width={image.width} height={image.height} alt={`${name}${title ? '：' + title : ''}`} />
     </figure>
   );
 }
 
-function Items({ items, st, labels, depth, name }: { items: RItem[]; st: Settings; labels: Record<string, string>; depth: number; name: string }) {
+function Items({ items, st, labels, depth, name, blockId, captions }: { items: RItem[]; st: Settings; labels: Record<string, string>; depth: number; name: string; blockId: string; captions?: Record<string, string> }) {
   return (
     <>
       {items.map((it, i) => {
         if (it.type === 'table') return <TableView key={i} table={it} st={st} labels={labels} />;
-        if (it.type === 'image') return <ImageView key={i} image={it} st={st} labels={labels} name={name} />;
+        if (it.type === 'image') return <ImageView key={i} image={it} st={st} labels={labels} name={name} blockId={blockId} captions={captions} />;
         if (it.type === 'group')
           return (
             <div className="rgroup" key={i}>
               {it.title && (depth === 0 ? <h4>{tr(it.title, st.termLang)}</h4> : <h5>{st.showLabels && labels[it.title] ? labels[it.title] : tr(it.title, st.termLang)}</h5>)}
-              <Items items={it.items} st={st} labels={labels} depth={depth + 1} name={name} />
+              <Items items={it.items} st={st} labels={labels} depth={depth + 1} name={name} blockId={blockId} captions={captions} />
             </div>
           );
         if (it.type === 'text') return <pre key={i} className="rtext">{it.content}</pre>;
@@ -216,7 +248,7 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
       )}
       {res?.ok && block.status !== 'incomplete' && (
         <>
-          <Items items={res.items} st={st} labels={labels} depth={0} name={def.title} />
+          <Items items={res.items} st={st} labels={labels} depth={0} name={def.title} blockId={block.id} captions={block.captions} />
           {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
           {warnings.map((w, i) => (
             <p className="rwarn" key={i}>
@@ -277,9 +309,11 @@ export function Results() {
   const st = store.settings;
   const exportReport = async (mode: 'html' | 'word') => {
     try {
-      const html = await reportHtml(store.blocks, st, store.labels(), `${store.fileName} 分析結果`, mode);
-      if (mode === 'word') download('﻿' + html, `${store.fileName}_結果.doc`, 'application/msword');
-      else download(html, `${store.fileName}_結果.html`, 'text/html');
+      const title = `${store.fileName} 分析結果`;
+      if (mode === 'word') {
+        const { reportDocx } = await import('../results/docx');
+        download(await reportDocx(store.blocks, st, store.labels(), title), `${store.fileName}_結果.docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      } else download(await reportHtml(store.blocks, st, store.labels(), title, 'html'), `${store.fileName}_結果.html`, 'text/html');
     } catch (e) {
       store.notify(`匯出失敗：${(e as Error).message}`, 'error');
     }

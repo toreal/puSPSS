@@ -47,6 +47,16 @@ const SLOTS: Record<string, AnalysisOptions['slots']> = {
   pca: { vars: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] },
   propTestN: { var: ['地區'] },
   contTables: { rows: ['性別'], cols: ['及格'], layers: [] },
+  anovaNP: { deps: ['期中考', '期末考'], group: ['地區'] },
+  anovaRMNP: { measures: ['前測', '後測', '追蹤'] },
+  corrPart: { vars: ['期中考', '期末考'], controls: ['讀書時數'] },
+  logRegMulti: { dep: ['地區'], covs: ['期中考'], factors: ['性別'], covs2: [], factors2: [] },
+  logRegOrd: { dep: ['年級'], covs: ['期中考'], factors: ['性別'], covs2: [], factors2: [] },
+  mancova: { deps: ['期中考', '期末考'], factors: ['性別'], covs: [] },
+  cfa: { f1: ['q1', 'q2', 'q3'], f2: ['q4', 'q5', 'q6'], f3: [], f4: [] },
+  propTest2: { vars: ['性別'] },
+  contTablesPaired: { rows: ['及格'], cols: ['高分'] },
+  logLinear: { factors: ['性別', '及格'], counts: [] },
   chartHist: { x: ['期中考'] },
   chartBar: { x: ['地區'] },
   chartBox: { y: ['期中考'], group: ['地區'] },
@@ -63,7 +73,10 @@ async function run(def: AnalysisDef, o: AnalysisOptions): Promise<RunResult> {
 
 beforeAll(async () => {
   await engine.init();
-  await engine.sync(payload(classData()));
+  const data = classData();
+  const fin = data.find((v) => v.name === '期中考')!.values as (number | null)[];
+  data.push({ name: '高分', values: fin.map((x) => (x !== null && x >= 68 ? 1 : 0)), measure: 'nominal', valueLabels: [{ value: 0, label: '不及格' }, { value: 1, label: '及格' }] });
+  await engine.sync(payload(data));
 });
 
 afterAll(async () => {

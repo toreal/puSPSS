@@ -208,7 +208,10 @@ pu_run <- function(req_json) {
   out <- tryCatch({
     df <- pu_frame(req$roles)
     args <- lapply(req$args, pu_simplify)
+    # JSON 的 null 表示「明確傳入 NULL」（例如 cfa 的 resCov 沒有預設值）；空陣列則略過該參數
+    nulls <- names(req$args)[vapply(req$args, is.null, logical(1))]
     args <- Filter(function(a) length(a) > 0, args)
+    for (nm in nulls) args[nm] <- list(NULL)
     fn <- getExportedValue("jmv", req$fn)
     warns <- character(0)
     res <- withCallingHandlers(
@@ -222,6 +225,12 @@ pu_run <- function(req_json) {
         trace <<- utils::tail(vapply(cs, function(x) substr(paste(deparse(x), collapse = " "), 1, 120), ""), 25)
       }
     )
+    # 分析附屬的圖表改用灰階配色（規格：單一配色，印成黑白仍可辨識）
+    tryCatch({
+      priv <- res$options$.__enclos_env__$private
+      priv$.theme <- "minimal"
+      priv$.palette <- "Greys"
+    }, error = function(e) NULL)
     ser <- pu_ser(res)
     list(ok = TRUE, n = nrow(df), title = res$title,
          items = if (is.null(ser)) list() else ser$items,
@@ -394,6 +403,16 @@ pu_write_sav <- function(meta_json, path) {
     x <- .pu$raw[[v$id]]
     is_num <- identical(v$type, "numeric")
     x <- if (is_num) as.numeric(x) else as.character(x)
+    if (identical(v$type, "date") && !length(v$valueLabels) && !length(v$missing)) {
+      # 日期存成 SPSS 的日期格式，SPSS 開啟後可直接做日期運算
+      d <- suppressWarnings(as.Date(gsub("/", "-", x), format = "%Y-%m-%d"))
+      if (!any(is.na(d) & !is.na(x))) {
+        if (nzchar(v$label)) attr(d, "label") <- v$label
+        attr(d, "measure") <- switch(v$measure, continuous = "scale", ordinal = "ordinal", "nominal")
+        cols[[v$name]] <- d
+        next
+      }
+    }
     labels <- NULL
     if (length(v$valueLabels)) {
       lv <- vapply(v$valueLabels, function(l) as.character(l$value), "")

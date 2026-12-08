@@ -308,3 +308,20 @@ describe('結果排版', () => {
     expect(tr('未知字串', 'zh')).toBe('未知字串');
   });
 });
+
+describe('日期函數', () => {
+  it('YEAR / MONTH / DAY / WEEKDAY / DATEDIFF / DATE', async () => {
+    const { compile } = await import('../src/data/expr');
+    const row = (n: string) => ({ a: '2026-03-01', b: '2026/2/27', bad: '2026-02-30' })[n] ?? null;
+    const ev = (s: string) => compile(s, ['a', 'b', 'bad']).eval(row);
+    expect(ev('YEAR(a)')).toBe(2026);
+    expect(ev('MONTH(b)')).toBe(2);
+    expect(ev('DAY(b)')).toBe(27);
+    expect(ev('WEEKDAY(a)')).toBe(7); // 2026-03-01 是星期日
+    expect(ev('WEEKDAY("2026-12-09")')).toBe(3);
+    expect(ev('DATEDIFF(a, b)')).toBe(2);
+    expect(ev('DATE(2026, 3, 1)')).toBe('2026-03-01');
+    expect(ev('YEAR(bad)')).toBeNull();
+    expect(ev('DATE(2026, 2, 30)')).toBeNull();
+  });
+});

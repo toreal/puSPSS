@@ -66,6 +66,22 @@ function tokenize(src: string): Tok[] {
 const num = (v: Val): number | null => (typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : null);
 const truthy = (v: Val): boolean | null => (v === null ? null : typeof v === 'boolean' ? v : typeof v === 'number' ? v !== 0 : v !== '');
 
+/** 解析 YYYY-MM-DD 或 YYYY/MM/DD；不存在的日期（例如 2 月 30 日）視為遺漏 */
+export function parseDate(v: Val): { y: number; m: number; d: number } | null {
+  if (typeof v !== 'string') return null;
+  const mt = v.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (!mt) return null;
+  const y = Number(mt[1]), m = Number(mt[2]), d = Number(mt[3]);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+  return { y, m, d };
+}
+/** 自 1970-01-01 起的天數 */
+function dayNumber(v: Val): number | null {
+  const p = parseDate(v);
+  return p ? Math.round(Date.UTC(p.y, p.m - 1, p.d) / 86400000) : null;
+}
+
 type Fn = (args: Val[]) => Val;
 const nums = (args: Val[]) => args.map(num).filter((x): x is number => x !== null);
 const unary = (f: (x: number) => number): Fn => (a) => {
@@ -92,6 +108,12 @@ export const FUNCTIONS: Record<string, [Fn, number, number, string]> = {
   TRUNC: [unary(Math.trunc), 1, 1, '捨去小數'],
   IF: [(a) => { const c = truthy(a[0]); return c === null ? null : c ? a[1] : (a[2] ?? null); }, 2, 3, 'IF(條件, 成立時, 不成立時)'],
   MISSING: [(a) => a[0] === null, 1, 1, '是否為遺漏值'],
+  YEAR: [(a) => parseDate(a[0])?.y ?? null, 1, 1, '日期的年份'],
+  MONTH: [(a) => parseDate(a[0])?.m ?? null, 1, 1, '日期的月份（1–12）'],
+  DAY: [(a) => parseDate(a[0])?.d ?? null, 1, 1, '日期的日（1–31）'],
+  WEEKDAY: [(a) => { const d = dayNumber(a[0]); return d === null ? null : ((((d + 4) % 7) + 7) % 7 || 7); }, 1, 1, '星期幾（1 = 星期一 … 7 = 星期日）'],
+  DATEDIFF: [(a) => { const x = dayNumber(a[0]), y = dayNumber(a[1]); return x === null || y === null ? null : x - y; }, 2, 2, 'DATEDIFF(較晚日期, 較早日期)：相差天數'],
+  DATE: [(a) => { const y = num(a[0]), m = num(a[1]), d = num(a[2]); if (y === null || m === null || d === null) return null; const s = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; return parseDate(s) ? s : null; }, 3, 3, 'DATE(年, 月, 日)：組成日期'],
 };
 
 class Parser {
