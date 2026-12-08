@@ -1,0 +1,661 @@
+// 應用程式狀態：資料集、轉換、篩選、分析區塊與設定。
+import { ANALYSIS_BY_ID, build, defaultOptions } from '../analyses/defs';
+import { friendlyError, type FriendlyError } from '../analyses/errors';
+import type { AnalysisOptions } from '../analyses/types';
+import type { ComputeEngine, EngineInfo, EngineVarMeta, ProgressEvent, RunResult } from '../engine/types';
+import { DEFAULT_FORMAT, type FormatSettings } from '../results/format';
+import { ExprError } from './expr';
+import {
+  MAX_ROWS,
+  MAX_VARS,
+  emptyDataset,
+  newId,
+  parseCell,
+  uniqueName,
+  validateName,
+  type CellValue,
+  type Dataset,
+  type RecodeRule,
+  type Transform,
+  type Variable,
+} from './model';
+import { evalFilter, evalTransform, recodeValue } from './transforms';
+
+export interface AnalysisBlock {
+  kind: 'analysis';
+  id: string;
+  defId: string;
+  options: AnalysisOptions;
+  result?: RunResult;
+  status: 'idle' | 'running' | 'stale' | 'incomplete';
+  message?: string;
+  error?: FriendlyError;
+}
+
+export interface TextBlock {
+  kind: 'text';
+  id: string;
+  text: string;
+}
+
+export type Block = AnalysisBlock | TextBlock;
+
+export interface Settings extends FormatSettings {
+  showSyntax: boolean;
+  showExplain: boolean;
+  showValueLabels: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_FORMAT, showSyntax: false, showExplain: true, showValueLabels: false };
+
+export interface FilterState {
+  expr: string;
+  enabled: boolean;
+}
+
+interface Snapshot {
+  vars: Variable[];
+  cols: Record<string, CellValue[]>;
+  nrow: number;
+  filter: FilterState;
+}
+
+export interface EngineStatus {
+  state: 'idle' | 'loading' | 'ready' | 'error';
+  progress?: ProgressEvent;
+  info?: EngineInfo;
+  error?: string;
+}
+
+const UNDO_LIMIT = 100;
+
+export class Store {
+  ds: Dataset = emptyDataset();
+  filter: FilterState = { expr: '', enabled: false };
+  filterMask: boolean[] | null = null;
+  filterError: string | null = null;
+  transformErrors: Record<string, string> = {};
+  blocks: Block[] = [];
+  settings: Settings = { ...DEFAULT_SETTINGS };
+  activeBlock: string | null = null;
+  fileName = '未命名';
+  dirty = false;
+  engineStatus: EngineStatus = { state: 'idle' };
+  toast: { text: string; kind: 'info' | 'error' } | null = null;
+
+  private engine: ComputeEngine | null = null;
+  private undoStack: Snapshot[] = [];
+  private redoStack: Snapshot[] = [];
+  private listeners = new Set<() => void>();
+  private sent = new Map<string, CellValue[]>();
+  private sentMeta = '';
+  private sentMask: boolean[] | null | undefined = undefined;
+  private rerunTimer: ReturnType<typeof setTimeout> | null = null;
+  private blockTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private tokens = new Map<string, number>();
+  version = 0;
+
+  // ---- 訂閱 --------------------------------------------------------------
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getVersion = () => this.version;
+  emit() {
+    this.version++;
+    for (const l of this.listeners) l();
+  }
+  notify(text: string, kind: 'info' | 'error' = 'info') {
+    this.toast = { text, kind };
+    this.emit();
+    setTimeout(() => {
+      if (this.toast?.text === text) {
+        this.toast = null;
+        this.emit();
+      }
+    }, kind === 'error' ? 6000 : 3000);
+  }
+
+  // ---- 計算引擎 ----------------------------------------------------------
+  async attachEngine(engine: ComputeEngine) {
+    this.engine = engine;
+    this.engineStatus = { state: 'loading' };
+    this.emit();
+    try {
+      const info = await engine.init((p) => {
+        this.engineStatus = { state: 'loading', progress: p };
+        this.emit();
+      });
+      this.engineStatus = { state: 'ready', info };
+      this.emit();
+      this.rerunStale();
+    } catch (e) {
+      this.engineStatus = { state: 'error', error: String((e as Error).message ?? e) };
+      this.emit();
+    }
+  }
+
+  engineMeta(): EngineVarMeta[] {
+    return this.ds.vars.map((v) => ({
+      id: v.id,
+      name: v.name,
+      type: v.type,
+      measure: v.measure,
+      label: v.label,
+      valueLabels: v.valueLabels,
+      missing: v.missing,
+      decimals: v.decimals,
+    }));
+  }
+
+  private async syncEngine() {
+    if (!this.engine) return;
+    const changed = this.ds.vars.filter((v) => this.sent.get(v.id) !== this.ds.cols[v.id]).map((v) => ({ id: v.id, values: this.ds.cols[v.id] }));
+    const vars = this.engineMeta();
+    const mask = this.filter.enabled ? this.filterMask : null;
+    const metaKey = JSON.stringify(vars);
+    if (!changed.length && metaKey === this.sentMeta && mask === this.sentMask) return;
+    await this.engine.sync({ changed, ids: vars.map((v) => v.id), vars, filter: mask });
+    this.sent = new Map(this.ds.vars.map((v) => [v.id, this.ds.cols[v.id]]));
+    this.sentMeta = metaKey;
+    this.sentMask = mask;
+  }
+
+  get engineRef(): ComputeEngine | null {
+    return this.engine;
+  }
+
+  /** 匯出 .sav 前確保 R 端資料為最新 */
+  async ensureSynced() {
+    await this.syncEngine();
+  }
+
+  // ---- 復原／重做 --------------------------------------------------------
+  private snapshot(): Snapshot {
+    return { vars: this.ds.vars, cols: this.ds.cols, nrow: this.ds.nrow, filter: this.filter };
+  }
+  private restore(s: Snapshot) {
+    this.ds = { vars: s.vars, cols: s.cols, nrow: s.nrow };
+    this.filter = s.filter;
+  }
+  private commit(next: Partial<Snapshot>) {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
+    this.restore({ ...this.snapshot(), ...next });
+    this.afterDataChange();
+  }
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  undo() {
+    const s = this.undoStack.pop();
+    if (!s) return;
+    this.redoStack.push(this.snapshot());
+    this.restore(s);
+    this.afterDataChange();
+  }
+  redo() {
+    const s = this.redoStack.pop();
+    if (!s) return;
+    this.undoStack.push(this.snapshot());
+    this.restore(s);
+    this.afterDataChange();
+  }
+
+  private afterDataChange() {
+    this.recompute();
+    this.dirty = true;
+    this.markStale();
+    this.emit();
+  }
+
+  /** 重算所有以規則保存的變數與篩選遮罩 */
+  private recompute() {
+    const errors: Record<string, string> = {};
+    let cols = this.ds.cols;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const v of this.ds.vars) {
+        if (!v.transform) continue;
+        try {
+          const out = evalTransform(v.transform, { ...this.ds, cols }, cols, v.name);
+          const old = cols[v.id];
+          const same = old && old.length === out.length && out.every((x, i) => x === old[i]);
+          if (!same) cols = { ...cols, [v.id]: out };
+          delete errors[v.id];
+        } catch (e) {
+          errors[v.id] = (e as Error).message;
+        }
+      }
+    }
+    this.ds = { ...this.ds, cols };
+    this.transformErrors = errors;
+    this.filterMask = null;
+    this.filterError = null;
+    if (this.filter.enabled && this.filter.expr.trim()) {
+      try {
+        this.filterMask = evalFilter(this.filter.expr, this.ds);
+      } catch (e) {
+        this.filterError = (e as Error).message;
+      }
+    }
+  }
+
+  get selectedCount(): number {
+    return this.filterMask ? this.filterMask.reduce((s, b) => s + (b ? 1 : 0), 0) : this.ds.nrow;
+  }
+
+  // ---- 資料編輯 ----------------------------------------------------------
+  variable(id: string) {
+    return this.ds.vars.find((v) => v.id === id);
+  }
+  varByName(name: string) {
+    return this.ds.vars.find((v) => v.name === name);
+  }
+
+  replaceDataset(ds: Dataset, fileName: string) {
+    this.ds = ds;
+    this.filter = { expr: '', enabled: false };
+    this.undoStack = [];
+    this.redoStack = [];
+    this.blocks = [];
+    this.activeBlock = null;
+    this.fileName = fileName;
+    this.recompute();
+    this.dirty = false;
+    this.emit();
+  }
+
+  /** 設定多個儲存格；row 超出目前列數時自動新增列 */
+  setCells(changes: { row: number; id: string; text?: string; value?: CellValue }[]): boolean {
+    if (!changes.length) return false;
+    const maxRow = Math.max(...changes.map((c) => c.row));
+    if (maxRow >= MAX_ROWS) {
+      this.notify(`資料量上限為 ${MAX_ROWS.toLocaleString()} 列，超出的資料未加入。`, 'error');
+      changes = changes.filter((c) => c.row < MAX_ROWS);
+      if (!changes.length) return false;
+    }
+    const nrow = Math.max(this.ds.nrow, Math.min(maxRow, MAX_ROWS - 1) + 1);
+    const cols = { ...this.ds.cols };
+    const touched = new Set<string>();
+    const extend = (id: string) => {
+      if (!touched.has(id)) {
+        cols[id] = cols[id].slice();
+        touched.add(id);
+      }
+      while (cols[id].length < nrow) cols[id].push(null);
+    };
+    if (nrow > this.ds.nrow) for (const v of this.ds.vars) extend(v.id);
+    let rejected = 0;
+    let changed = false;
+    for (const c of changes) {
+      const v = this.variable(c.id);
+      if (!v || v.transform) continue;
+      extend(c.id);
+      let value: CellValue;
+      if (c.text !== undefined) {
+        value = parseCell(c.text, v.type);
+        if (value === null && c.text.trim() !== '') rejected++;
+      } else value = c.value ?? null;
+      if (cols[c.id][c.row] !== value) changed = true;
+      cols[c.id][c.row] = value;
+    }
+    if (!changed && nrow === this.ds.nrow) return false; // 沒有實際變更就不佔用復原步驟
+    this.commit({ cols, nrow });
+    if (rejected) this.notify(`有 ${rejected} 個儲存格不是數值，已設為遺漏值。若要輸入文字，請先到變數檢視把類型改為「文字」。`, 'error');
+    return true;
+  }
+
+  insertRow(at: number) {
+    if (this.ds.nrow >= MAX_ROWS) return this.notify(`資料量上限為 ${MAX_ROWS.toLocaleString()} 列。`, 'error');
+    const cols: Record<string, CellValue[]> = {};
+    for (const v of this.ds.vars) {
+      const c = this.ds.cols[v.id].slice();
+      c.splice(at, 0, null);
+      cols[v.id] = c;
+    }
+    this.commit({ cols, nrow: this.ds.nrow + 1 });
+  }
+
+  deleteRows(rows: number[]) {
+    const drop = new Set(rows.filter((r) => r < this.ds.nrow));
+    if (!drop.size) return;
+    const cols: Record<string, CellValue[]> = {};
+    for (const v of this.ds.vars) cols[v.id] = this.ds.cols[v.id].filter((_, i) => !drop.has(i));
+    this.commit({ cols, nrow: this.ds.nrow - drop.size });
+  }
+
+  addVariable(init: Partial<Variable> = {}, values?: CellValue[], at?: number): Variable | null {
+    if (this.ds.vars.length >= MAX_VARS) {
+      this.notify(`變數個數上限為 ${MAX_VARS} 個。`, 'error');
+      return null;
+    }
+    const names = this.ds.vars.map((v) => v.name);
+    const v: Variable = {
+      id: newId(),
+      name: uniqueName(init.name ?? `變數${this.ds.vars.length + 1}`, names),
+      type: init.type ?? 'numeric',
+      measure: init.measure ?? 'continuous',
+      label: init.label ?? '',
+      valueLabels: init.valueLabels ?? [],
+      missing: init.missing ?? [],
+      decimals: init.decimals ?? 2,
+      transform: init.transform,
+    };
+    const col = values ? values.slice(0, this.ds.nrow) : [];
+    while (col.length < this.ds.nrow) col.push(null);
+    const vars = this.ds.vars.slice();
+    vars.splice(at ?? vars.length, 0, v);
+    this.commit({ vars, cols: { ...this.ds.cols, [v.id]: col } });
+    return v;
+  }
+
+  deleteVariable(id: string) {
+    const v = this.variable(id);
+    if (!v) return;
+    const dependents = this.ds.vars.filter((x) => x.transform && 'source' in x.transform && x.transform.source === id);
+    const cols = { ...this.ds.cols };
+    delete cols[id];
+    // 依賴它的重新編碼／反向計分變數改為一般變數（保留現有數值）
+    const vars = this.ds.vars.filter((x) => x.id !== id).map((x) => (dependents.includes(x) ? { ...x, transform: undefined } : x));
+    for (const b of this.blocks) if (b.kind === 'analysis') this.renameInOptions(b.options, v.name, null);
+    this.commit({ vars, cols });
+  }
+
+  /** 修改變數屬性；回傳錯誤訊息或 null */
+  updateVariable(id: string, patch: Partial<Omit<Variable, 'id'>>): string | null {
+    const v = this.variable(id);
+    if (!v) return '找不到變數';
+    let cols = this.ds.cols;
+    if (patch.name !== undefined && patch.name !== v.name) {
+      const err = validateName(patch.name, this.ds.vars.filter((x) => x.id !== id).map((x) => x.name));
+      if (err) return err;
+      patch = { ...patch, name: patch.name.trim() };
+      for (const b of this.blocks) if (b.kind === 'analysis') this.renameInOptions(b.options, v.name, patch.name!);
+    }
+    if (patch.type !== undefined && patch.type !== v.type) {
+      const old = cols[id];
+      const conv = patch.type === 'numeric' ? old.map((x) => (x === null ? null : parseCell(String(x), 'numeric'))) : old.map((x) => (x === null ? null : String(x)));
+      cols = { ...cols, [id]: conv };
+      if (patch.type !== 'numeric' && patch.measure === undefined && v.measure === 'continuous') patch = { ...patch, measure: 'nominal' };
+      if (patch.type === 'numeric') {
+        const lost = old.filter((x, i) => x !== null && conv[i] === null).length;
+        if (lost) this.notify(`有 ${lost} 個值無法轉成數值，已設為遺漏值（可按復原還原）。`, 'error');
+      }
+    }
+    if (patch.measure === 'continuous' && (patch.type ?? v.type) !== 'numeric') return '文字或日期變數不能設為連續尺度';
+    const vars = this.ds.vars.map((x) => (x.id === id ? { ...x, ...patch } : x));
+    this.commit({ vars, cols });
+    return null;
+  }
+
+  private renameInOptions(o: AnalysisOptions, from: string, to: string | null) {
+    for (const k of Object.keys(o.slots)) {
+      const val = o.slots[k] as unknown[];
+      o.slots[k] = val
+        .map((x) => {
+          if (typeof x === 'string') return x === from ? to : x;
+          const p = x as { i1: string | null; i2: string | null };
+          return { i1: p.i1 === from ? to : p.i1, i2: p.i2 === from ? to : p.i2 };
+        })
+        .filter((x) => x !== null) as never;
+    }
+  }
+
+  moveVariable(id: string, dir: -1 | 1) {
+    const i = this.ds.vars.findIndex((v) => v.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= this.ds.vars.length) return;
+    const vars = this.ds.vars.slice();
+    [vars[i], vars[j]] = [vars[j], vars[i]];
+    this.commit({ vars });
+  }
+
+  /** 依單一或多個變數排序（穩定排序；遺漏值排最後） */
+  sortBy(keys: { id: string; desc: boolean }[]) {
+    if (!keys.length) return;
+    const idx = Array.from({ length: this.ds.nrow }, (_, i) => i);
+    const ks = keys.map((k) => ({ col: this.ds.cols[k.id], desc: k.desc })).filter((k) => k.col);
+    idx.sort((a, b) => {
+      for (const k of ks) {
+        const x = k.col[a], y = k.col[b];
+        if (x === y) continue;
+        if (x === null) return 1;
+        if (y === null) return -1;
+        const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-Hant');
+        if (c !== 0) return k.desc ? -c : c;
+      }
+      return a - b;
+    });
+    const cols: Record<string, CellValue[]> = {};
+    for (const v of this.ds.vars) {
+      const c = this.ds.cols[v.id];
+      cols[v.id] = idx.map((i) => c[i]);
+    }
+    this.commit({ cols });
+  }
+
+  setFilter(filter: FilterState): string | null {
+    if (filter.enabled && filter.expr.trim()) {
+      try {
+        evalFilter(filter.expr, this.ds);
+      } catch (e) {
+        return e instanceof ExprError ? e.message : String(e);
+      }
+    }
+    this.commit({ filter });
+    return null;
+  }
+
+  // ---- 轉換 --------------------------------------------------------------
+  /** 新增或修改以規則保存的變數；回傳錯誤訊息或 null */
+  setTransformVariable(existingId: string | null, name: string, transform: Transform, extra: Partial<Variable> = {}): string | null {
+    const others = this.ds.vars.filter((v) => v.id !== existingId).map((v) => v.name);
+    const err = validateName(name, others);
+    if (err) return err;
+    let values: CellValue[];
+    try {
+      values = evalTransform(transform, this.ds, this.ds.cols, name.trim());
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const numeric = values.every((x) => x === null || typeof x === 'number');
+    if (existingId) {
+      const vars = this.ds.vars.map((v) => (v.id === existingId ? { ...v, ...extra, name: name.trim(), transform, type: numeric ? ('numeric' as const) : ('text' as const) } : v));
+      this.commit({ vars, cols: { ...this.ds.cols, [existingId]: values } });
+      return null;
+    }
+    const distinct = new Set(values.filter((x) => x !== null)).size;
+    const allInt = values.every((x) => x === null || (typeof x === 'number' && Number.isInteger(x)));
+    const v = this.addVariable(
+      {
+        name: name.trim(),
+        type: numeric ? 'numeric' : 'text',
+        measure: !numeric ? 'nominal' : transform.kind === 'recode' && distinct < 10 ? 'nominal' : transform.kind === 'reverse' ? 'ordinal' : 'continuous',
+        decimals: allInt ? 0 : 2,
+        transform,
+        ...extra,
+      },
+      values,
+    );
+    return v ? null : '無法新增變數';
+  }
+
+  /** 重新編碼並覆蓋原變數（一次性套用，可復原） */
+  recodeInPlace(id: string, rules: RecodeRule[]): string | null {
+    const v = this.variable(id);
+    if (!v) return '找不到變數';
+    if (v.transform) return '這個變數由規則計算而來，請改為編碼成新變數';
+    const out = this.ds.cols[id].map((x) => recodeValue(rules, x, v));
+    if (v.type === 'numeric' && out.some((x) => typeof x === 'string')) return '數值變數不能編碼成文字，請改為編碼成新變數';
+    this.commit({ cols: { ...this.ds.cols, [id]: out } });
+    return null;
+  }
+
+  // ---- 分析區塊 ----------------------------------------------------------
+  block(id: string | null) {
+    return this.blocks.find((b) => b.id === id);
+  }
+
+  addAnalysis(defId: string) {
+    const def = ANALYSIS_BY_ID[defId];
+    const b: AnalysisBlock = { kind: 'analysis', id: newId(), defId, options: defaultOptions(def), status: 'incomplete' };
+    const built = build(def, b.options);
+    if (built.kind === 'incomplete') b.message = built.message;
+    this.blocks = [...this.blocks, b];
+    this.activeBlock = b.id;
+    this.dirty = true;
+    this.emit();
+  }
+
+  addText(after?: string) {
+    const b: TextBlock = { kind: 'text', id: newId(), text: '' };
+    const i = after ? this.blocks.findIndex((x) => x.id === after) : -1;
+    const blocks = this.blocks.slice();
+    blocks.splice(i < 0 ? blocks.length : i + 1, 0, b);
+    this.blocks = blocks;
+    this.dirty = true;
+    this.emit();
+  }
+
+  setText(id: string, text: string) {
+    this.blocks = this.blocks.map((b) => (b.id === id && b.kind === 'text' ? { ...b, text } : b));
+    this.dirty = true;
+    this.emit();
+  }
+
+  removeBlock(id: string) {
+    this.blocks = this.blocks.filter((b) => b.id !== id);
+    if (this.activeBlock === id) this.activeBlock = null;
+    this.dirty = true;
+    this.emit();
+  }
+
+  moveBlock(id: string, dir: -1 | 1) {
+    const i = this.blocks.findIndex((b) => b.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= this.blocks.length) return;
+    const blocks = this.blocks.slice();
+    [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
+    this.blocks = blocks;
+    this.dirty = true;
+    this.emit();
+  }
+
+  setActive(id: string | null) {
+    this.activeBlock = id;
+    this.emit();
+  }
+
+  /** 選項變更後即時重算，不需按「確定」 */
+  updateOptions(id: string, fn: (o: AnalysisOptions) => void) {
+    const b = this.block(id);
+    if (!b || b.kind !== 'analysis') return;
+    const options: AnalysisOptions = { slots: { ...b.options.slots }, opts: { ...b.options.opts } };
+    fn(options);
+    this.patchBlock(id, { options, status: 'stale' });
+    this.dirty = true;
+    this.emit();
+    const old = this.blockTimers.get(id);
+    if (old) clearTimeout(old);
+    this.blockTimers.set(id, setTimeout(() => void this.runBlock(id), 250));
+  }
+
+  private patchBlock(id: string, patch: Partial<AnalysisBlock>) {
+    this.blocks = this.blocks.map((b) => (b.id === id && b.kind === 'analysis' ? { ...b, ...patch } : b));
+  }
+
+  private markStale() {
+    let any = false;
+    this.blocks = this.blocks.map((b) => {
+      if (b.kind !== 'analysis') return b;
+      any = true;
+      return { ...b, status: 'stale' as const };
+    });
+    if (!any) return;
+    if (this.rerunTimer) clearTimeout(this.rerunTimer);
+    this.rerunTimer = setTimeout(() => this.rerunStale(), 600);
+  }
+
+  rerunStale() {
+    for (const b of this.blocks) if (b.kind === 'analysis' && (b.status === 'stale' || (b.status === 'incomplete' && !b.message))) void this.runBlock(b.id);
+  }
+
+  rerunAll() {
+    for (const b of this.blocks) if (b.kind === 'analysis') void this.runBlock(b.id);
+  }
+
+  async runBlock(id: string) {
+    const b = this.block(id);
+    if (!b || b.kind !== 'analysis') return;
+    const def = ANALYSIS_BY_ID[b.defId];
+    if (!def) return;
+    const built = build(def, b.options);
+    if (built.kind === 'incomplete') {
+      this.patchBlock(id, { status: 'incomplete', message: built.message, result: undefined, error: undefined });
+      this.emit();
+      return;
+    }
+    if (!this.engine || this.engineStatus.state !== 'ready') {
+      this.patchBlock(id, { status: 'stale', message: undefined });
+      this.emit();
+      return;
+    }
+    const token = (this.tokens.get(id) ?? 0) + 1;
+    this.tokens.set(id, token);
+    this.patchBlock(id, { status: 'running', message: undefined });
+    this.emit();
+    let result: RunResult;
+    try {
+      await this.syncEngine();
+      result = built.kind === 'jmv' ? await this.engine.run(built.req) : await this.engine.chart(built.spec);
+    } catch (e) {
+      result = { ok: false, error: String((e as Error).message ?? e) };
+    }
+    if (this.tokens.get(id) !== token) return; // 已有較新的請求
+    this.patchBlock(id, { status: 'idle', result, error: result.ok ? undefined : friendlyError(result.error) });
+    this.emit();
+  }
+
+  setSettings(patch: Partial<Settings>) {
+    this.settings = { ...this.settings, ...patch };
+    this.dirty = true;
+    this.emit();
+  }
+
+  labels(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const v of this.ds.vars) if (v.label) out[v.name] = v.label;
+    return out;
+  }
+
+  /** 載入專案檔的內容（結果維持儲存時的樣子，不重算） */
+  loadProject(p: { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings }, fileName: string) {
+    this.ds = p.ds;
+    this.filter = p.filter;
+    this.blocks = p.blocks.map((b) => (b.kind === 'analysis' ? { ...b, status: b.result ? ('idle' as const) : ('stale' as const) } : b));
+    this.settings = { ...DEFAULT_SETTINGS, ...p.settings };
+    this.undoStack = [];
+    this.redoStack = [];
+    this.activeBlock = null;
+    this.fileName = fileName;
+    this.sent = new Map();
+    this.sentMeta = '';
+    this.sentMask = undefined;
+    this.recompute();
+    this.dirty = false;
+    this.emit();
+    this.rerunStale();
+  }
+
+  markSaved(fileName?: string) {
+    if (fileName) this.fileName = fileName;
+    this.dirty = false;
+    this.emit();
+  }
+}
+
+export const store = new Store();

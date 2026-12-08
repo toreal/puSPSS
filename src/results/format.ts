@@ -53,7 +53,9 @@ export function formatNumber(v: number, col: Pick<RColumn, 'type' | 'format' | '
   if (col.type === 'integer') return String(Math.round(v));
   if (fmt.includes('pc')) return `${(v * 100).toFixed(1)} %`;
   const base = col.name.replace(/\[.*\]$/, '');
-  if (Number.isInteger(v) && (/^(df\d?|n|N|counts?|freq)$/.test(base) || /^(df\d?|N)$/.test(col.title))) return String(v);
+  // 折疊欄（例如描述統計的「變數[n]」）以方括號內的鍵判斷是否為個數
+  const key = col.name.match(/\[(.*)\]$/)?.[1] ?? '';
+  if (Number.isInteger(v) && (/^(df\d?|n|N|counts?|freq)$/.test(base) || /^(df\d?|N)$/.test(col.title) || /^(n|missing)$/i.test(key))) return String(v);
   if (fmt.includes('zto')) return stripLeadingZero(v.toFixed(Math.max(st.decimals, 3)));
   const abs = Math.abs(v);
   if (abs >= 1e7) return v.toExponential(st.decimals);
@@ -163,7 +165,7 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
         }
         const v = c.cell.v;
         let text: string;
-        if (typeof v === 'number') text = formatNumber(v, c.col, st);
+        if (typeof v === 'number') text = c.col.type === 'text' ? String(v) : formatNumber(v, c.col, st);
         else if (typeof v === 'boolean') text = v ? '是' : '否';
         else if (v === 'NaN' || v === 'Inf' || v === '-Inf') text = c.col.type === 'text' ? String(v) : v === 'NaN' ? 'NaN' : v === 'Inf' ? '∞' : '-∞';
         else text = c.col.type === 'text' ? term(String(v)) : String(v);

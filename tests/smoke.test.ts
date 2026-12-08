@@ -69,7 +69,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (process.env.PU_DUMP_STRINGS) fs.writeFileSync(process.env.PU_DUMP_STRINGS, [...strings].sort().join('\n'));
   if (process.env.PU_RECORD_NS) {
-    const ns = JSON.parse(await engine.evalString(`loadNamespace('haven'); as.character(jsonlite::toJSON(intersect(loadedNamespaces(), list.files('/home/web_user/rlib'))))`)) as string[];
+    const ns = JSON.parse(await engine.evalString(`local({ f <- tempfile(fileext = '.sav'); haven::write_sav(data.frame(a = 1), f); haven::read_sav(f) }); as.character(jsonlite::toJSON(intersect(loadedNamespaces(), list.files('/home/web_user/rlib'))))`)) as string[];
     fs.writeFileSync(path.resolve(__dirname, '../scripts/rlib-keep.json'), JSON.stringify(ns.sort(), null, 1));
   }
   engine.close();
