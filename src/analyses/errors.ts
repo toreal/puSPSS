@@ -1,0 +1,77 @@
+// 把 R / jmv 的錯誤訊息轉成中文，並附上可能原因。
+
+interface Rule {
+  re: RegExp;
+  msg: (m: RegExpMatchArray) => string;
+  hint?: string;
+}
+
+const RULES: Rule[] = [
+  {
+    re: /Grouping variable '(.+)' must have exactly 2 levels/,
+    msg: (m) => `分組變數「${m[1]}」必須恰好有兩個組別`,
+    hint: '獨立樣本 t 檢定只能比較兩組。三組以上請改用單因子變異數分析，或先用「篩選觀察值」只留下兩組。',
+  },
+  { re: /PU_NOVAR:(.+)/, msg: (m) => `找不到變數「${m[1]}」`, hint: '變數可能已被刪除或改名，請重新指定。' },
+  { re: /PU_NOTNUM:(.+)/, msg: (m) => `變數「${m[1]}」不是數值型，無法放入需要數值的欄位`, hint: '請到變數檢視確認類型，或先重新編碼成數值。' },
+  { re: /PU_FEWDATA/, msg: () => '有效資料筆數不足，無法繪圖', hint: '請檢查篩選條件與遺漏值設定。' },
+  {
+    re: /No observations remain|contains? (only|all) missing|0 (non-NA|rows)|dataset contains 0 rows|no non-missing/i,
+    msg: () => '排除遺漏值後沒有可分析的觀察值',
+    hint: '請檢查篩選條件與各變數的遺漏值設定。',
+  },
+  {
+    re: /not enough ['"x y]* ?observations|need at least \d+ observations|sample size must be|too few/i,
+    msg: () => '樣本數太少，無法進行這項分析',
+    hint: '每一組至少需要 2 個有效觀察值。',
+  },
+  {
+    re: /must have (at least )?(2|two)( or more)? levels|contrasts can be applied only to factors with 2 or more levels/i,
+    msg: () => '分組變數（因子）至少要有兩個組別',
+    hint: '篩選或遺漏值可能讓某個因子只剩一組。',
+  },
+  {
+    re: /dependent variable.*must have (exactly )?2 levels|must have 2 levels/i,
+    msg: () => '依變數必須恰好有兩個類別',
+    hint: '二元邏輯斯迴歸的依變數只能有兩個類別。',
+  },
+  { re: /data are essentially constant|essentially constant|variance is zero|zero variance|standard deviation is zero/i, msg: () => '變數的變異數為零（所有數值都相同），無法計算', hint: '請檢查該變數的數值是否全部相同。' },
+  { re: /singular|not positive definite|computationally singular|rank deficien/i, msg: () => '資料矩陣為奇異矩陣，無法求解', hint: '可能有變數完全共線（例如兩個變數完全相同，或一個變數是其他變數的總和），請移除多餘的變數。' },
+  { re: /ratio.*length|number of.*ratio|Ratio/i, msg: () => '期望比例的個數必須與類別數相同', hint: '請依類別順序輸入每一類的比例，例如三個類別輸入 1,1,2。' },
+  { re: /infinite or missing values|NA\/NaN\/Inf/i, msg: () => '資料中含有無法計算的數值（無限大或遺漏值）', hint: '請檢查資料與遺漏值設定。' },
+  { re: /evaluation nested too deeply|stack/i, msg: () => '計算超出瀏覽器內 R 的資源限制', hint: '請減少變數個數後再試一次。' },
+  { re: /at least (\d+) variables|requires at least/i, msg: () => '放入的變數個數不足', hint: '請多放入幾個變數。' },
+];
+
+export interface FriendlyError {
+  message: string;
+  hint?: string;
+  original: string;
+}
+
+export function friendlyError(original: string): FriendlyError {
+  for (const r of RULES) {
+    const m = original.match(r.re);
+    if (m) return { message: r.msg(m), hint: r.hint, original };
+  }
+  return {
+    message: '分析無法完成',
+    hint: '請檢查放入的變數類型、測量尺度與遺漏值設定是否符合這項分析的要求。',
+    original,
+  };
+}
+
+const WARNINGS: [RegExp, string][] = [
+  [/ultra-Heywood/i, '偵測到 Heywood 個案（共同性大於 1），因素解可能不適當，請謹慎解讀或減少因素個數。'],
+  [/Chi-squared approximation may be incorrect/i, '部分儲存格的期望次數過小，χ² 近似可能不準確。'],
+  [/cannot compute exact p-value with ties/i, '資料中有同分，無法計算精確 p 值，改用常態近似。'],
+  [/fitted probabilities numerically 0 or 1/i, '模型出現完全分離：某些自變數幾乎可完美預測依變數，係數估計不可靠。'],
+  [/did not converge/i, '演算法未收斂，結果可能不可靠。'],
+  [/Omega_h|omega/i, ''],
+  [/Matrix was not positive definite|smoothing/i, '相關矩陣非正定，已進行平滑處理。'],
+];
+
+export function friendlyWarning(w: string): string | null {
+  for (const [re, zh] of WARNINGS) if (re.test(w)) return zh || null;
+  return w;
+}

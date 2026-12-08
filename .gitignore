@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.rlib/
+public/webr/
+*.log
+.DS_Store
