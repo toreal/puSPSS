@@ -5,6 +5,7 @@ import type { ProgressEvent } from './types';
 import { WebREngineBase } from './webr-core';
 
 interface Manifest {
+  built?: string;
   bytes: number;
   parts: string[];
   metadata: string;
@@ -41,16 +42,21 @@ export class BrowserWebREngine extends WebREngineBase {
 
     const manifest = (await retry('manifest.json', async () => (await fetch(base + 'rlib/manifest.json', { cache: 'no-cache' })).json())) as Manifest;
     this.manifest = manifest;
+    // 套件庫重建後檔名不變，瀏覽器快取裡可能留著舊版的某幾段；新舊混在一起會解壓失敗。
+    // 所以網址帶上建置時間當版本，並核對總位元組數；仍然不對時略過快取重新下載一次。
+    const ver = `?v=${encodeURIComponent(manifest.built ?? String(manifest.bytes))}`;
     let loaded = 0;
-    onProgress?.({ stage: 'packages', loaded, total: manifest.bytes });
-    const parts = await Promise.all(
+    const download = (cache: RequestCache) => {
+      loaded = 0;
+      onProgress?.({ stage: 'packages', loaded, total: manifest.bytes });
+      return Promise.all(
       manifest.parts.map((name) => {
         // 這一段已經算進進度的位元組數；重試時要先扣回來
         let mine = 0;
         return retry(name, async () => {
           loaded -= mine;
           mine = 0;
-          const res = await fetch(`${base}rlib/${name}`);
+          const res = await fetch(`${base}rlib/${name}${ver}`, { cache });
           if (!res.ok || !res.body) throw new Error(`無法下載 R 套件庫（${name}：HTTP ${res.status}）`);
           const reader = res.body.getReader();
           const chunks: Uint8Array[] = [];
@@ -73,13 +79,34 @@ export class BrowserWebREngine extends WebREngineBase {
           return buf;
         });
       }),
-    );
-    onProgress?.({ stage: 'unpack' });
-    const metadata = await retry(manifest.metadata, async () => (await fetch(`${base}rlib/${manifest.metadata}`, { cache: 'no-cache' })).json());
+      );
+    };
     // 以瀏覽器原生的 gzip 解壓，得到檔案系統映像（Blob），再由 webR 以 WORKERFS 掛載。
     // 檔案內容在 R 讀取時才從 Blob 取出，不需要先解開成上萬個檔案。
-    const stream = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const blob = await new Response(stream).blob();
+    const unpack = async (parts: Uint8Array[]) => {
+      const size = parts.reduce((n, p) => n + p.length, 0);
+      if (size !== manifest.bytes) throw new Error(`大小不符（應為 ${manifest.bytes} 位元組，實際 ${size}）`);
+      onProgress?.({ stage: 'unpack' });
+      const stream = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'));
+      try {
+        return await new Response(stream).blob();
+      } catch {
+        throw new Error('內容損毀');
+      }
+    };
+    let blob: Blob;
+    try {
+      blob = await unpack(await download('default'));
+    } catch (e) {
+      if (/^無法下載/.test(String((e as Error)?.message))) throw e;
+      try {
+        blob = await unpack(await download('reload'));
+      } catch (e2) {
+        const why = String((e2 as Error)?.message ?? e2);
+        throw new Error(/^無法下載/.test(why) ? why : `R 套件庫下載後無法解開（${why}）。可能是瀏覽器快取了不完整的檔案：請清除這個網站的快取後重新整理頁面；重新整理前請先儲存專案檔。`);
+      }
+    }
+    const metadata = await retry(manifest.metadata, async () => (await fetch(`${base}rlib/${manifest.metadata}${ver}`, { cache: 'no-cache' })).json());
     await ready;
     await this.webR.FS.mkdir('/home/web_user/rlib');
     await this.webR.FS.mount('WORKERFS', { packages: [{ metadata, blob }] }, '/home/web_user/rlib');
