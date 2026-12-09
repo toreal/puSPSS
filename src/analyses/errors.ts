@@ -14,6 +14,11 @@ const RULES: Rule[] = [
   },
   { re: /PU_NOVAR:(.+)/, msg: (m) => `找不到變數「${m[1]}」`, hint: '變數可能已被刪除或改名，請重新指定。' },
   { re: /PU_NOTNUM:(.+)/, msg: (m) => `變數「${m[1]}」不是數值型，無法放入需要數值的欄位`, hint: '請到變數檢視確認類型，或先重新編碼成數值。' },
+  { re: /PU_WEIGHTBIG/, msg: () => '加權後的觀察值超過 1,000,000 個，無法計算', hint: '請確認加權變數是「次數」而不是其他數值（例如身分證字號或金額）。' },
+  { re: /PU_SPLITMANY/, msg: () => '分割檔案的組別超過 50 個', hint: '請改用組別較少的分組變數，或到「資料 → 分割檔案」解除分割。' },
+  { re: /PU_SPLITEMPTY/, msg: () => '分組變數全部是遺漏值，沒有可分析的觀察值', hint: '請到「資料 → 分割檔案」更換分組變數或解除分割。' },
+  { re: /PU_CLUSTFEW/, msg: () => '有效觀察值太少，無法分成指定的集群個數', hint: '請減少集群個數，或檢查遺漏值與篩選條件。數值完全相同的觀察值不能分到不同的集群。' },
+  { re: /PU_CLUSTBIG/, msg: () => '階層集群分析最多處理 2,000 個觀察值', hint: '觀察值較多時請改用 K 平均數集群分析，或先篩選觀察值。' },
   { re: /PU_FEWDATA/, msg: () => '有效資料筆數不足，無法繪圖', hint: '請檢查篩選條件與遺漏值設定。' },
   {
     re: /No observations remain|contains? (only|all) missing|0 (non-NA|rows)|dataset contains 0 rows|no non-missing/i,
@@ -62,6 +67,8 @@ export function friendlyError(original: string): FriendlyError {
 }
 
 const WARNINGS: [RegExp, string][] = [
+  [/PU_WEIGHT_ROUNDED/, '加權變數含有非整數的值，已四捨五入成整數後再加權（SPSS 的部分程序會直接使用小數加權，結果可能略有不同）。'],
+  [/Quick-TRANSfer stage steps exceeded|did not converge in \d+ iterations/i, 'K 平均數演算法在迭代上限內未收斂，分群結果可能不穩定，請嘗試不同的集群個數或先將變數標準化。'],
   [/ultra-Heywood/i, '偵測到 Heywood 個案（共同性大於 1），因素解可能不適當，請謹慎解讀或減少因素個數。'],
   [/Chi-squared approximation may be incorrect/i, '部分儲存格的期望次數過小，χ² 近似可能不準確。'],
   [/cannot compute exact p-value with ties/i, '資料中有同分，無法計算精確 p 值，改用常態近似。'],

@@ -86,6 +86,12 @@ export interface AnalysisDef {
   titleEn: string;
   /** jmv 函數名稱；圖表為 null */
   fn: string | null;
+  /** 'pu'：不是 jmv 的分析，由 runtime.R 的 pu_an_<fn> 計算 */
+  pkg?: 'pu';
+  /** 對話框標題下顯示的 R 函數名稱；未提供時為 jmv::<fn> */
+  rName?: string;
+  /** 自訂的 R 語法（非 jmv 的分析） */
+  syntax?: (o: AnalysisOptions) => string;
   phase: 1 | 2;
   slots: SlotDef[];
   options: OptionDef[];

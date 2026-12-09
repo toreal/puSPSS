@@ -5,6 +5,10 @@
 .pu$raw <- list()      # id -> 原始向量 (numeric 或 character)
 .pu$filter <- NULL     # logical 向量或 NULL
 .pu$meta <- list()     # name -> 變數定義
+.pu$split <- character(0)  # 分割檔案：分組變數名稱
+.pu$weight <- NULL     # 加權觀察值：加權變數名稱或 NULL
+.pu$row_note <- NULL   # 最近一次 pu_rows() 產生的提示代碼
+.pu$cur_rows <- NULL   # 最近一次 pu_frame() 使用的原始列號
 
 pu_json <- function(x) {
   as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null", digits = NA, force = TRUE))
@@ -84,24 +88,108 @@ pu_column <- function(name, role = "auto") {
   factor(x, levels = vals, labels = make.unique(labs))
 }
 
-# roles: 具名 list，name -> role
-pu_frame <- function(roles) {
+pu_set_case_opts <- function(json) {
+  o <- jsonlite::fromJSON(json, simplifyVector = FALSE)
+  .pu$split <- as.character(unlist(o$split))
+  .pu$weight <- if (is.null(o$weight) || !nzchar(o$weight)) NULL else o$weight
+  invisible(NULL)
+}
+
+pu_nrow <- function() if (length(.pu$raw)) length(.pu$raw[[1]]) else 0L
+
+# 納入分析的原始列號：先套用篩選，再依加權變數把每一列重複「加權值」次（次數加權）。
+# 加權值遺漏、為零或負數的觀察值不納入；非整數的加權值四捨五入為整數。
+pu_rows <- function() {
+  n <- pu_nrow()
+  rows <- seq_len(n)
+  .pu$row_note <- NULL
+  if (!is.null(.pu$filter) && length(.pu$filter) == n) {
+    keep <- .pu$filter
+    keep[is.na(keep)] <- FALSE
+    rows <- rows[keep]
+  }
+  if (!is.null(.pu$weight)) {
+    w <- pu_column(.pu$weight, "numeric")[rows]
+    r <- floor(w + 0.5)
+    ok <- !is.na(r) & r > 0
+    if (any(!is.na(w) & w > 0 & abs(w - r) > 1e-8)) .pu$row_note <- "PU_WEIGHT_ROUNDED"
+    if (sum(r[ok]) > 1e6) stop("PU_WEIGHTBIG", call. = FALSE)
+    rows <- rep(rows[ok], times = r[ok])
+  }
+  rows
+}
+
+# roles: 具名 list，name -> role；rows: 納入的原始列號（可重複）
+pu_frame <- function(roles, rows = pu_rows()) {
   cols <- list()
   for (nm in names(roles)) cols[[nm]] <- pu_column(nm, roles[[nm]])
-  n <- if (length(.pu$raw)) length(.pu$raw[[1]]) else 0L
+  n <- pu_nrow()
   df <- if (length(cols)) {
     structure(cols, class = "data.frame", row.names = seq_len(n))
   } else {
     data.frame(row.names = seq_len(n))
   }
-  if (!is.null(.pu$filter) && length(.pu$filter) == n) {
-    keep <- .pu$filter
-    keep[is.na(keep)] <- FALSE
-    df <- df[keep, , drop = FALSE]
+  if (!identical(as.integer(rows), seq_len(n))) {
+    df <- df[rows, , drop = FALSE]
     for (nm in names(df)) if (is.factor(df[[nm]])) df[[nm]] <- droplevels(df[[nm]])
     rownames(df) <- NULL
   }
+  .pu$cur_rows <- rows
   df
+}
+
+# 分割檔案：回傳每一組的標題與列號；未設定分割時回傳 NULL。分組變數為遺漏值的觀察值不納入。
+pu_split_groups <- function(rows) {
+  if (!length(.pu$split)) return(NULL)
+  fs <- lapply(.pu$split, function(nm) pu_column(nm, "factor")[rows])
+  ok <- Reduce(`&`, lapply(fs, function(f) !is.na(f)))
+  fs <- lapply(fs, function(f) droplevels(f[ok]))
+  rows <- rows[ok]
+  if (!length(rows)) stop("PU_SPLITEMPTY", call. = FALSE)
+  key <- interaction(fs, drop = TRUE, lex.order = TRUE, sep = "\r")
+  if (nlevels(key) > 50) stop("PU_SPLITMANY", call. = FALSE)
+  lapply(levels(key), function(lv) {
+    i <- which(key == lv)
+    title <- paste(vapply(seq_along(fs), function(j) sprintf("%s = %s", .pu$split[j], as.character(fs[[j]][i[1]])), ""), collapse = "，")
+    list(title = title, rows = rows[i])
+  })
+}
+
+# 依「分割檔案」設定執行 fun(df)。fun 回傳 list(title, items, saved, n)；
+# 分割時每一組各執行一次，結果包成以組別為標題的群組；某一組失敗不影響其他組。
+# saved: list(list(name, label, values))，values 與 df 的列對齊，這裡轉回與原始資料列對齊。
+pu_each <- function(roles, fun) {
+  rows <- pu_rows()
+  total <- pu_nrow()
+  saved <- list()
+  put_saved <- function(sv, rws) {
+    for (s in sv) {
+      if (is.null(saved[[s$name]])) saved[[s$name]] <<- list(name = s$name, label = s$label, values = rep(NA_real_, total))
+      saved[[s$name]]$values[rws] <<- s$values
+    }
+  }
+  fin_saved <- function() unname(lapply(saved, function(s) { s$values <- I(s$values); s }))
+  groups <- pu_split_groups(rows)
+  if (is.null(groups)) {
+    r <- fun(pu_frame(roles, rows))
+    put_saved(r$saved, rows)
+    return(list(n = if (is.null(r$n)) length(rows) else r$n, title = r$title, items = r$items, saved = fin_saved()))
+  }
+  items <- list(); title <- NULL; n <- 0L
+  for (k in seq_along(groups)) {
+    g <- groups[[k]]
+    r <- tryCatch(fun(pu_frame(roles, g$rows)), error = function(e) list(error = conditionMessage(e)))
+    if (!is.null(r$error)) {
+      sub <- list(list(type = "text", name = "pu_error", title = "", content = r$error))
+    } else {
+      sub <- r$items
+      if (is.null(title)) title <- r$title
+      put_saved(r$saved, g$rows)
+      n <- n + (if (is.null(r$n)) length(g$rows) else r$n)
+    }
+    if (length(sub)) items[[length(items) + 1]] <- list(type = "group", name = paste0("split", k), title = g$title, items = sub)
+  }
+  list(n = n, title = title, items = items, saved = fin_saved())
 }
 
 # ---- 參數轉換 --------------------------------------------------------------
@@ -201,40 +289,44 @@ pu_ser <- function(el) {
 
 # ---- 執行分析 --------------------------------------------------------------
 
-# req: { fn, args, roles }
+# req: { fn, args, roles, pkg }；pkg 為 "pu" 時呼叫本檔的 pu_an_<fn>（jmv 沒有的分析），否則呼叫 jmv。
 pu_run <- function(req_json) {
   req <- jsonlite::fromJSON(req_json, simplifyVector = FALSE)
   trace <- character(0)
   out <- tryCatch({
-    df <- pu_frame(req$roles)
     args <- lapply(req$args, pu_simplify)
     # JSON 的 null 表示「明確傳入 NULL」（例如 cfa 的 resCov 沒有預設值）；空陣列則略過該參數
     nulls <- names(req$args)[vapply(req$args, is.null, logical(1))]
     args <- Filter(function(a) length(a) > 0, args)
     for (nm in nulls) args[nm] <- list(NULL)
-    fn <- getExportedValue("jmv", req$fn)
+    custom <- identical(req$pkg, "pu")
+    fn <- if (custom) get(paste0("pu_an_", req$fn), mode = "function") else getExportedValue("jmv", req$fn)
     warns <- character(0)
-    res <- withCallingHandlers(
-      do.call(fn, c(list(data = df), args)),
-      warning = function(w) {
-        warns <<- c(warns, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      },
-      error = function(e) {
-        cs <- sys.calls()
-        trace <<- utils::tail(vapply(cs, function(x) substr(paste(deparse(x), collapse = " "), 1, 120), ""), 25)
-      }
-    )
-    # 分析附屬的圖表改用灰階配色（規格：單一配色，印成黑白仍可辨識）
-    tryCatch({
-      priv <- res$options$.__enclos_env__$private
-      priv$.theme <- "minimal"
-      priv$.palette <- "Greys"
-    }, error = function(e) NULL)
-    ser <- pu_ser(res)
-    list(ok = TRUE, n = nrow(df), title = res$title,
-         items = if (is.null(ser)) list() else ser$items,
-         warnings = as.list(unique(warns)))
+    one <- function(df) {
+      res <- withCallingHandlers(
+        do.call(fn, c(list(data = df), args)),
+        warning = function(w) {
+          warns <<- c(warns, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        },
+        error = function(e) {
+          cs <- sys.calls()
+          trace <<- utils::tail(vapply(cs, function(x) substr(paste(deparse(x), collapse = " "), 1, 120), ""), 25)
+        }
+      )
+      if (custom) return(res)
+      # 分析附屬的圖表改用灰階配色（規格：單一配色，印成黑白仍可辨識）
+      tryCatch({
+        priv <- res$options$.__enclos_env__$private
+        priv$.theme <- "minimal"
+        priv$.palette <- "Greys"
+      }, error = function(e) NULL)
+      ser <- pu_ser(res)
+      list(title = res$title, items = if (is.null(ser)) list() else ser$items)
+    }
+    r <- pu_each(req$roles, one)
+    list(ok = TRUE, n = r$n, title = r$title, items = r$items, saved = r$saved,
+         warnings = as.list(unique(c(.pu$row_note, warns))))
   }, error = function(e) {
     list(ok = FALSE, error = conditionMessage(e), trace = as.list(trace))
   })
@@ -275,7 +367,7 @@ pu_chart <- function(spec_json) {
     else if (kind == "means") { roles[[sp$y]] <- "numeric"; roles[[sp$group]] <- "factor" }
     else if (kind == "qq") { roles[[sp$x]] <- "numeric" }
     else stop("PU_BADCHART")
-    df <- pu_frame(roles)
+    draw <- function(df) {
     names_in <- names(df)
     d <- stats::setNames(df, paste0("v", seq_along(df)))
     col <- function(nm) paste0("v", match(nm, names_in))
@@ -357,7 +449,10 @@ pu_chart <- function(spec_json) {
     s <- svglite::svgstring(width = w / 72, height = h / 72, standalone = TRUE)
     print(p)
     grDevices::dev.off()
-    list(ok = TRUE, n = nrow(d), items = list(list(type = "image", name = "chart", title = "", svg = as.character(s()), width = w, height = h)), warnings = list())
+    list(n = nrow(d), items = list(list(type = "image", name = "chart", title = "", svg = as.character(s()), width = w, height = h)))
+    }
+    r <- pu_each(roles, draw)
+    list(ok = TRUE, n = r$n, items = r$items, warnings = as.list(.pu$row_note))
   }, error = function(e) list(ok = FALSE, error = conditionMessage(e)))
   while (grDevices::dev.cur() > 1) grDevices::dev.off()
   pu_json(out)
@@ -436,4 +531,180 @@ pu_write_sav <- function(meta_json, path) {
   df <- structure(cols, class = c("tbl_df", "tbl", "data.frame"), row.names = seq_len(length(cols[[1]])))
   haven::write_sav(df, path)
   invisible(NULL)
+}
+
+# ---- 集群分析（jmv 未提供；以 R 內建的 stats::kmeans 與 stats::hclust 計算） ----
+
+pu_col <- function(name, title, type = "number", format = "", superTitle = NULL) {
+  list(name = name, title = title, superTitle = superTitle, type = type, format = format, combineBelow = FALSE)
+}
+
+# rows: 每一列是一個 list，值的順序與 cols 相同
+pu_tbl <- function(name, title, cols, rows, notes = character(0)) {
+  list(type = "table", name = name, title = title, columns = cols,
+       rows = lapply(rows, function(r) lapply(unname(r), function(v) list(v = v))),
+       notes = as.list(notes))
+}
+
+# 取出分析用的數值矩陣：整列排除遺漏值，必要時標準化
+pu_cluster_matrix <- function(data, vars, standardize) {
+  x <- as.matrix(data[, vars, drop = FALSE])
+  storage.mode(x) <- "double"
+  ok <- stats::complete.cases(x)
+  xs <- x[ok, , drop = FALSE]
+  if (isTRUE(standardize) && nrow(xs) > 1) {
+    s <- apply(xs, 2, stats::sd)
+    if (any(!is.finite(s) | s == 0)) stop("variance is zero", call. = FALSE)
+    xs <- scale(xs)
+    attr(xs, "scaled:center") <- NULL
+    attr(xs, "scaled:scale") <- NULL
+  }
+  list(x = xs, ok = ok)
+}
+
+pu_cluster_sizes <- function(cl, k, n_missing) {
+  n <- length(cl)
+  rows <- lapply(seq_len(k), function(j) list(as.character(j), sum(cl == j), sum(cl == j) / n))
+  rows[[k + 1]] <- list("Valid", n, NA)
+  rows[[k + 2]] <- list("Missing", n_missing, NA)
+  pu_tbl("sizes", "Number of Cases in each Cluster",
+         list(pu_col("cluster", "Cluster", "text"), pu_col("n", "N", "integer"), pu_col("pc", "% of Total", "number", "pc")), rows)
+}
+
+pu_cluster_centers <- function(name, title, centers, vars, notes = character(0)) {
+  k <- nrow(centers)
+  cols <- c(list(pu_col("var", "", "text")), lapply(seq_len(k), function(j) pu_col(paste0("c", j), as.character(j), superTitle = "Cluster")))
+  rows <- lapply(seq_along(vars), function(i) c(list(vars[i]), as.list(unname(centers[, i]))))
+  pu_tbl(name, title, cols, rows, notes)
+}
+
+pu_an_kmeans <- function(data, vars, k = 3, standardize = FALSE, anova = TRUE, dist = FALSE, plot = FALSE) {
+  k <- as.integer(k)
+  m <- pu_cluster_matrix(data, vars, standardize)
+  xs <- m$x
+  n <- nrow(xs)
+  if (n <= k || nrow(unique(xs)) < k) stop("PU_CLUSTFEW", call. = FALSE)
+  # 起始中心為隨機抽取；固定亂數種子並取 25 組起始值中最佳者，讓每次執行的結果相同
+  old <- if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+  on.exit(if (is.null(old)) suppressWarnings(rm(".Random.seed", envir = globalenv())) else assign(".Random.seed", old, envir = globalenv()))
+  set.seed(20240101)
+  km <- stats::kmeans(xs, centers = k, nstart = 25, iter.max = 100)
+  # 集群編號依第一個變數的中心由小到大重新排列，方便解讀
+  ord <- order(km$centers[, 1], seq_len(k))
+  cl <- match(km$cluster, ord)
+  centers <- km$centers[ord, , drop = FALSE]
+  note <- if (isTRUE(standardize)) "Variables were standardized (z scores) before clustering" else character(0)
+  items <- list(
+    pu_cluster_centers("centers", "Final Cluster Centers", centers, vars, note),
+    pu_cluster_sizes(cl, k, sum(!m$ok))
+  )
+  if (isTRUE(dist)) {
+    d <- as.matrix(stats::dist(centers))
+    cols <- c(list(pu_col("cluster", "Cluster", "text")), lapply(seq_len(k), function(j) pu_col(paste0("c", j), as.character(j))))
+    rows <- lapply(seq_len(k), function(i) c(list(as.character(i)), lapply(seq_len(k), function(j) if (i == j) NA else d[i, j])))
+    items[[length(items) + 1]] <- pu_tbl("dist", "Distances between Final Cluster Centers", cols, rows)
+  }
+  if (isTRUE(anova)) {
+    g <- factor(cl, levels = seq_len(k))
+    rows <- lapply(seq_along(vars), function(i) {
+      y <- xs[, i]
+      gm <- tapply(y, g, mean); gn <- as.numeric(table(g))
+      ssb <- sum(gn * (gm - mean(y))^2); ssw <- sum((y - gm[cl])^2)
+      df1 <- k - 1; df2 <- n - k
+      f <- (ssb / df1) / (ssw / df2)
+      list(vars[i], ssb / df1, df1, ssw / df2, df2, f, stats::pf(f, df1, df2, lower.tail = FALSE))
+    })
+    items[[length(items) + 1]] <- pu_tbl("anova", "ANOVA", list(
+      pu_col("var", "", "text"),
+      pu_col("ms1", "Mean Square", superTitle = "Cluster"), pu_col("df1", "df", "integer", superTitle = "Cluster"),
+      pu_col("ms2", "Mean Square", superTitle = "Error"), pu_col("df2", "df", "integer", superTitle = "Error"),
+      pu_col("F", "F"), pu_col("p", "p", "number", "zto,pvalue")
+    ), rows, "The F tests should be used only for descriptive purposes because the clusters have been chosen to maximize the differences among cases in different clusters")
+  }
+  if (isTRUE(plot)) {
+    gg <- asNamespace("ggplot2")
+    d <- data.frame(
+      var = factor(rep(vars, each = k), levels = vars),
+      cl = factor(rep(seq_len(k), times = length(vars))),
+      y = as.vector(centers)
+    )
+    p <- gg$ggplot(d, gg$aes(x = var, y = y, group = cl, linetype = cl, shape = cl)) +
+      gg$geom_line(colour = "grey15", linewidth = 0.6) + gg$geom_point(size = 3, colour = "black", fill = "white") +
+      gg$scale_shape_manual(values = rep(c(21, 16, 24, 15, 23, 17, 25, 4), length.out = k)) +
+      gg$labs(x = NULL, y = if (isTRUE(standardize)) "集群中心（Z 分數）" else "集群中心", linetype = "集群", shape = "集群") + pu_theme() +
+      gg$theme(legend.title = gg$element_text(margin = gg$margin(r = 10)), legend.key.width = grid::unit(28, "pt"))
+    w <- max(480, min(900, 90 * length(vars) + 120)); h <- 360
+    s <- svglite::svgstring(width = w / 72, height = h / 72, standalone = TRUE)
+    print(p)
+    grDevices::dev.off()
+    items[[length(items) + 1]] <- list(type = "image", name = "centersPlot", title = "Cluster Centers Plot", svg = as.character(s()), width = w, height = h)
+  }
+  member <- rep(NA_real_, nrow(data)); member[m$ok] <- cl
+  list(title = "K-Means Cluster Analysis", items = items,
+       saved = list(list(name = "集群", label = sprintf("K 平均數集群成員（%d 群）", k), values = member)))
+}
+
+pu_an_hclust <- function(data, vars, method = "average", k = 3, standardize = FALSE, schedule = TRUE, means = TRUE, dendPlot = TRUE) {
+  k <- as.integer(k)
+  rows_in <- .pu$cur_rows
+  m <- pu_cluster_matrix(data, vars, standardize)
+  xs <- m$x
+  n <- nrow(xs)
+  if (n <= k || n < 3) stop("PU_CLUSTFEW", call. = FALSE)
+  if (n > 2000) stop("PU_CLUSTBIG", call. = FALSE)
+  # 觀察值編號採資料檢視的列號
+  case <- if (length(rows_in) == nrow(data)) rows_in[m$ok] else seq_len(n)
+  hm <- switch(method, average = "average", single = "single", complete = "complete", centroid = "centroid", median = "median", ward = "ward.D",
+               stop("PU_BADMETHOD", call. = FALSE))
+  # 距離量數為歐氏距離平方（SPSS 階層集群的預設）
+  hc <- stats::hclust(stats::dist(xs)^2, method = hm)
+  # Ward 法的係數為累積的組內誤差平方和（與 SPSS 相同）；其餘方法為合併時的距離
+  coef <- if (method == "ward") cumsum(hc$height) / 2 else hc$height
+  cl <- stats::cutree(hc, k = k)
+  cl <- match(cl, unique(cl))
+  items <- list()
+  if (isTRUE(schedule)) {
+    nm <- nrow(hc$merge)
+    lab <- integer(nm); c1 <- integer(nm); c2 <- integer(nm); f1 <- integer(nm); f2 <- integer(nm); nxt <- integer(nm)
+    for (s in seq_len(nm)) {
+      a <- hc$merge[s, 1]; b <- hc$merge[s, 2]
+      la <- if (a < 0) case[-a] else lab[a]; lb <- if (b < 0) case[-b] else lab[b]
+      fa <- if (a < 0) 0L else a; fb <- if (b < 0) 0L else b
+      if (a > 0) nxt[a] <- s
+      if (b > 0) nxt[b] <- s
+      if (la > lb) { t <- la; la <- lb; lb <- t; t <- fa; fa <- fb; fb <- t }
+      c1[s] <- la; c2[s] <- lb; f1[s] <- fa; f2[s] <- fb; lab[s] <- la
+    }
+    show <- if (nm > 60) seq.int(nm - 29, nm) else seq_len(nm)
+    rows <- lapply(show, function(s) list(s, c1[s], c2[s], coef[s], f1[s], f2[s], nxt[s]))
+    items[[length(items) + 1]] <- pu_tbl("schedule", "Agglomeration Schedule", list(
+      pu_col("stage", "Stage", "integer"),
+      pu_col("c1", "Cluster 1", "integer", superTitle = "Cluster Combined"), pu_col("c2", "Cluster 2", "integer", superTitle = "Cluster Combined"),
+      pu_col("coef", "Coefficients"),
+      pu_col("f1", "Cluster 1", "integer", superTitle = "Stage Cluster First Appears"), pu_col("f2", "Cluster 2", "integer", superTitle = "Stage Cluster First Appears"),
+      pu_col("next", "Next Stage", "integer")
+    ), rows, c(
+      if (nm > 60) sprintf("Only the last 30 of %d stages are shown", nm) else character(0),
+      if (isTRUE(standardize)) "Variables were standardized (z scores) before clustering" else character(0)
+    ))
+  }
+  items[[length(items) + 1]] <- pu_cluster_sizes(cl, k, sum(!m$ok))
+  if (isTRUE(means)) {
+    centers <- do.call(rbind, lapply(seq_len(k), function(j) colMeans(xs[cl == j, , drop = FALSE])))
+    items[[length(items) + 1]] <- pu_cluster_centers("means", "Cluster Means", centers, vars)
+  }
+  if (isTRUE(dendPlot)) {
+    w <- 560; h <- 400
+    s <- svglite::svgstring(width = w / 72, height = h / 72, standalone = TRUE)
+    graphics::par(mar = c(if (n <= 60) 3 else 1, 4.5, 1, 1), las = 1, mgp = c(3.3, 0.7, 0))
+    # 觀察值不超過 60 個時在葉節點標出列號
+    plot(hc, labels = if (n <= 60) case else FALSE, hang = -1, main = "", sub = "", xlab = "",
+         ylab = if (method == "ward") "合併距離（Ward）" else "合併距離（歐氏距離平方）", cex = if (n <= 30) 0.85 else 0.6, cex.axis = 0.85, cex.lab = 0.95)
+    if (k >= 2) tryCatch(stats::rect.hclust(hc, k = k, border = "grey45"), error = function(e) NULL)
+    grDevices::dev.off()
+    items[[length(items) + 1]] <- list(type = "image", name = "dend", title = "Dendrogram", svg = as.character(s()), width = w, height = h)
+  }
+  member <- rep(NA_real_, nrow(data)); member[m$ok] <- cl
+  list(title = "Hierarchical Cluster Analysis", items = items,
+       saved = list(list(name = "集群", label = sprintf("階層集群成員（%d 群）", k), values = member)))
 }

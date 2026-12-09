@@ -184,6 +184,7 @@ function Items({ items, st, labels, depth, name, blockId, captions }: { items: R
               <Items items={it.items} st={st} labels={labels} depth={depth + 1} name={name} blockId={blockId} captions={captions} />
             </div>
           );
+        if (it.type === 'text' && it.name.startsWith('pu_error')) return <p key={i} className="rwarn">⚠ {it.content}</p>;
         if (it.type === 'text') return <pre key={i} className="rtext">{it.content}</pre>;
         return null;
       })}
@@ -249,7 +250,23 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
       {res?.ok && block.status !== 'incomplete' && (
         <>
           <Items items={res.items} st={st} labels={labels} depth={0} name={def.title} blockId={block.id} captions={block.captions} />
+          {res.saved?.map((sv, i) => (
+            <p className="rnote" key={`s${i}`} onClick={(e) => e.stopPropagation()}>
+              <button
+                disabled={block.status !== 'idle'}
+                onClick={() => {
+                  const err = store.saveResultVariable(block.id, i);
+                  if (err) store.notify(err, 'error');
+                }}
+              >
+                儲存集群成員為新變數
+              </button>{' '}
+              {sv.label}
+            </p>
+          ))}
           {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
+          {store.split.length > 0 && <p className="rnote">已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析。</p>}
+          {store.weight && <p className="rnote">觀察值已依「{store.weightName}」加權，加權後共 {res.n.toLocaleString()} 個觀察值。</p>}
           {warnings.map((w, i) => (
             <p className="rwarn" key={i}>
               ⚠ {w}
@@ -263,7 +280,7 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
             <span>R 語法</span>
             <button
               onClick={async () => {
-                await navigator.clipboard.writeText(`library(jmv)\n# data <- 你的資料框\n${syntax}`);
+                await navigator.clipboard.writeText(`${def.pkg ? '' : 'library(jmv)\n'}# data <- 你的資料框\n${syntax}`);
                 store.notify('已複製 R 語法，可貼到 RStudio 執行。');
               }}
             >

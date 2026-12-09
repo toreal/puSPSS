@@ -192,7 +192,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
       <header className="apanel-head">
         <div>
           <h2>{def.title}</h2>
-          <div className="en">{def.titleEn}{def.fn ? ` · jmv::${def.fn}` : ''}</div>
+          <div className="en">{def.titleEn}{def.rName ? ` · ${def.rName}` : def.fn ? ` · jmv::${def.fn}` : ''}</div>
         </div>
         <button className="primary" onClick={() => store.setActive(null)} title="關閉設定面板，回到資料（結果會保留）">
           完成

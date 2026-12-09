@@ -43,6 +43,30 @@ const EXACT: Record<string, string> = {
   "p-(Bonferroni)": "p (Bonferroni)",
   "p-(unadj)": "p (未校正)",
   "Semipartial Correlation": "部分相關（半淨相關）",
+  // 集群分析（runtime.R 自行產生的表格）
+  'K-Means Cluster Analysis': 'K 平均數集群分析',
+  'Hierarchical Cluster Analysis': '階層集群分析',
+  'Final Cluster Centers': '最後集群中心',
+  'Number of Cases in each Cluster': '各集群的觀察值個數',
+  'Distances between Final Cluster Centers': '最後集群中心之間的距離',
+  'Cluster Centers Plot': '集群中心剖面圖',
+  'Agglomeration Schedule': '群數凝聚過程',
+  'Cluster Means': '各集群的平均數',
+  Dendrogram: '樹狀圖',
+  ANOVA: '變異數分析',
+  Cluster: '集群',
+  'Cluster 1': '集群 1',
+  'Cluster 2': '集群 2',
+  'Cluster Combined': '合併的集群',
+  'Stage Cluster First Appears': '集群首次出現的階段',
+  'Next Stage': '下一階段',
+  Stage: '階段',
+  Coefficients: '係數',
+  Error: '誤差',
+  Valid: '有效',
+  'Variables were standardized (z scores) before clustering': '分群前已將各變數標準化（Z 分數）',
+  'The F tests should be used only for descriptive purposes because the clusters have been chosen to maximize the differences among cases in different clusters':
+    'F 檢定僅供描述之用：集群本來就是為了讓不同集群的觀察值差異最大而選出的，顯著水準不能用來檢定各集群平均數相等的假設',
   // 表格標題
   Descriptives: '描述性統計',
   Frequencies: '次數分配',
@@ -232,6 +256,7 @@ const EXACT: Record<string, string> = {
 };
 
 const PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^Only the last (\d+) of (\d+) stages are shown$/, (m) => `共 ${m[2]} 個階段，只列出最後 ${m[1]} 個`],
   [/^ANOVA - (.+)$/, (m) => `變異數分析 - ${m[1]}`],
   [/^ANCOVA - (.+)$/, (m) => `共變數分析 - ${m[1]}`],
   [/^Estimated Marginal Means - (.+)$/, (m) => `估計邊際平均數 - ${m[1]}`],

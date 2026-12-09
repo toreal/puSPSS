@@ -4,6 +4,7 @@ import { ANALYSES, ANALYSIS_BY_ID, build, defaultOptions, rSyntax } from '../src
 import { friendlyError } from '../src/analyses/errors';
 import { compile } from '../src/data/expr';
 import { buildDataset, detectDelimiter, detectEncoding, decodeText, parseDelimited, parseProject, serializeProject, toDelimited } from '../src/data/io';
+import { mergeCases, mergeVariables, planCases } from '../src/data/merge';
 import { inferColumn, validateName, type Dataset } from '../src/data/model';
 import { sampleDataset } from '../src/data/sample';
 import { DEFAULT_SETTINGS, Store } from '../src/data/store';
@@ -199,6 +200,101 @@ describe('資料編輯與轉換', () => {
   });
 });
 
+describe('合併檔案', () => {
+  const mk = (cols: Record<string, (number | string | null)[]>): Dataset => buildDataset([Object.keys(cols), ...Object.values(cols)[0].map((_, i) => Object.values(cols).map((c) => c[i]))], true).ds;
+  const col = (ds: Dataset, name: string) => ds.cols[ds.vars.find((v) => v.name === name)!.id];
+
+  it('新增觀察值：以名稱配對，缺少的變數補遺漏值', () => {
+    const a = mk({ id: [1, 2], score: [80, 90], cls: ['甲', '甲'] });
+    const b = mk({ id: [3, 4, 5], score: [70, 60, 50], note: ['x', 'y', 'z'] });
+    expect(planCases(a, b)).toEqual({ paired: ['id', 'score'], onlyActive: ['cls'], onlyOther: ['note'], conflicts: [] });
+    const r = mergeCases(a, b);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.ds.nrow).toBe(5);
+    expect(r.ds.vars.map((v) => v.name)).toEqual(['id', 'score', 'cls', 'note']);
+    expect(col(r.ds, 'score')).toEqual([80, 90, 70, 60, 50]);
+    expect(col(r.ds, 'cls')).toEqual(['甲', '甲', null, null, null]);
+    expect(col(r.ds, 'note')).toEqual([null, null, 'x', 'y', 'z']);
+    expect(a.nrow).toBe(2); // 不修改原資料集
+  });
+  it('新增觀察值：數值與文字同名時拒絕', () => {
+    const r = mergeCases(mk({ id: [1, 2] }), mk({ id: ['a', 'b'] }));
+    expect('error' in r && r.error).toContain('無法合併');
+  });
+  it('新增變數：依索引鍵配對（多對一、找不到對應、名稱重複的變數略過）', () => {
+    const a = mk({ id: [3, 1, 2, 1, 9], score: [1, 2, 3, 4, 5] });
+    const b = mk({ id: [1, 2, 3, 4], post: [10, 20, 30, 40], score: [0, 0, 0, 0] });
+    const r = mergeVariables(a, b, ['id'], false);
+    if ('error' in r) throw new Error(r.error);
+    expect(r).toMatchObject({ added: ['post'], skipped: ['score'], matched: 4, unmatched: 1, appended: 0 });
+    expect(col(r.ds, 'post')).toEqual([30, 10, 20, 10, null]);
+    expect(col(r.ds, 'score')).toEqual([1, 2, 3, 4, 5]);
+    const r2 = mergeVariables(a, b, ['id'], true);
+    if ('error' in r2) throw new Error(r2.error);
+    expect(r2.appended).toBe(1);
+    expect(col(r2.ds, 'id')).toEqual([3, 1, 2, 1, 9, 4]);
+    expect(col(r2.ds, 'post')).toEqual([30, 10, 20, 10, null, 40]);
+    expect(col(r2.ds, 'score')).toEqual([1, 2, 3, 4, 5, null]);
+  });
+  it('新增變數：另一個檔案的索引鍵重複時拒絕；依列順序時補遺漏值', () => {
+    const a = mk({ id: [1, 2, 3] });
+    const dup = mergeVariables(a, mk({ id: [1, 1], x: [5, 6] }), ['id'], false);
+    expect('error' in dup && dup.error).toContain('重複');
+    const r = mergeVariables(a, mk({ x: [5, 6] }), [], false);
+    if ('error' in r) throw new Error(r.error);
+    expect(col(r.ds, 'x')).toEqual([5, 6, null]);
+    const none = mergeVariables(a, mk({ id: [7, 8, 9] }), [], false);
+    expect('error' in none && none.error).toContain('沒有可新增的變數');
+  });
+  it('經由 Store 合併可以復原，規則變數會重算', () => {
+    const s = new Store();
+    s.replaceDataset(mk({ id: [1, 2], a: [1, 2] }), 't');
+    s.setTransformVariable(null, '兩倍', { kind: 'compute', expr: 'a * 2' });
+    expect(s.addCases(mk({ id: [3], a: [5] }))).toBeNull();
+    expect(s.ds.cols[s.varByName('兩倍')!.id]).toEqual([2, 4, 10]);
+    expect(s.addVariables(mk({ id: [1, 2, 3], b: [7, 8, 9] }), ['id'], false)).toBeNull();
+    expect(s.ds.cols[s.varByName('b')!.id]).toEqual([7, 8, 9]);
+    s.undo();
+    s.undo();
+    expect(s.ds.nrow).toBe(2);
+    expect(s.varByName('b')).toBeUndefined();
+  });
+});
+
+describe('分割檔案與加權觀察值', () => {
+  it('設定可復原；變數刪除或改成文字時自動解除；存入專案檔', () => {
+    const s = new Store();
+    s.replaceDataset(sampleDataset(), 't');
+    const g = s.varByName('性別')!, w = s.varByName('年級')!, t = s.varByName('地區')!;
+    expect(s.setWeight(t.id)).toContain('數值');
+    expect(s.setSplit([g.id])).toBeNull();
+    expect(s.setWeight(w.id)).toBeNull();
+    expect([s.splitNames, s.weightName]).toEqual([['性別'], '年級']);
+    const p = parseProject(serializeProject({ ds: s.ds, filter: s.filter, blocks: s.blocks, settings: s.settings, split: s.split, weight: s.weight }, 'test'));
+    const s2 = new Store();
+    s2.loadProject(p, 't');
+    expect([s2.splitNames, s2.weightName]).toEqual([['性別'], '年級']);
+    s.updateVariable(w.id, { type: 'text' });
+    expect(s.weight).toBeNull();
+    s.undo();
+    expect(s.weightName).toBe('年級');
+    s.deleteVariable(g.id);
+    expect(s.split).toEqual([]);
+    s.undo();
+    expect(s.splitNames).toEqual(['性別']);
+    s.undo();
+    s.undo();
+    expect([s.split, s.weight]).toEqual([[], null]);
+  });
+  it('舊版專案檔沒有分割與加權設定', () => {
+    const ds: Dataset = { vars: [], cols: {}, nrow: 0 };
+    const raw = JSON.parse(serializeProject({ ds, filter: { expr: '', enabled: false }, blocks: [], settings: DEFAULT_SETTINGS }, 't'));
+    delete raw.split;
+    delete raw.weight;
+    expect(parseProject(JSON.stringify(raw))).toMatchObject({ split: [], weight: null });
+  });
+});
+
 describe('專案檔', () => {
   it('儲存後重新開啟，資料、規則、分析設定與結果一致', () => {
     const s = new Store();
@@ -243,6 +339,19 @@ describe('分析定義', () => {
     expect(syn).toContain('jmv::ttestIS(');
     expect(syn).toContain('vars = "期中考"');
     expect(syn).toContain('welchs = TRUE');
+  });
+  it('集群分析：非 jmv 的分析帶 pkg，並產生一般的 R 語法', () => {
+    const def = ANALYSIS_BY_ID.clusterKM;
+    const o = defaultOptions(def);
+    o.slots = { vars: ['期中考', '期末考'] };
+    o.opts.standardize = true;
+    const built = build(def, o);
+    expect(built).toMatchObject({ kind: 'jmv', req: { fn: 'kmeans', pkg: 'pu', args: { k: 3, vars: ['期中考', '期末考'] } } });
+    const syn = rSyntax(def, o)!;
+    expect(syn).toContain('kmeans(x, centers = 3');
+    expect(syn).toContain('x <- scale(x)');
+    expect(syn).not.toContain('jmv::');
+    expect(rSyntax(ANALYSIS_BY_ID.clusterH, { slots: { vars: ['a', 'b'] }, opts: { method: 'ward', k: 2 } })).toContain('method = "ward.D"');
   });
   it('錯誤訊息轉為中文', () => {
     expect(friendlyError("Grouping variable '地區' must have exactly 2 levels").message).toBe('分組變數「地區」必須恰好有兩個組別');

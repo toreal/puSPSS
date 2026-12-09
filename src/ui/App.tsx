@@ -18,6 +18,7 @@ import { sampleDataset } from '../data/sample';
 import { describeTransform } from '../data/transforms';
 import { AnalysisPanel } from './AnalysisPanel';
 import { DataGrid } from './DataGrid';
+import { MergeDialog, SplitDialog, WeightDialog } from './dataDialogs';
 import { ComputeDialog, FilterDialog, ImportDialog, RecodeDialog, ReverseDialog, SortDialog, type ImportSource } from './dialogs';
 import { useKey, useStore } from './hooks';
 import { Results } from './Results';
@@ -26,7 +27,10 @@ import { VariableView } from './VariableView';
 const APP = 'puStat 0.1.0';
 
 type Dialog =
-  | { kind: 'import'; source: ImportSource }
+  | { kind: 'import'; source: ImportSource; merge?: MergeMode }
+  | { kind: 'merge'; mode: MergeMode; other: Dataset; otherName: string }
+  | { kind: 'split' }
+  | { kind: 'weight' }
   | { kind: 'compute'; editId?: string }
   | { kind: 'recode'; editId?: string }
   | { kind: 'reverse' }
@@ -34,6 +38,8 @@ type Dialog =
   | { kind: 'sort' }
   | { kind: 'about' }
   | null;
+
+type MergeMode = 'cases' | 'vars';
 
 interface MenuItem {
   label: string;
@@ -118,6 +124,8 @@ export function App() {
   const [split, setSplit] = useState(54);
   const [busy, setBusy] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const mergeInput = useRef<HTMLInputElement>(null);
+  const mergeMode = useRef<MergeMode>('cases');
   const mainRef = useRef<HTMLDivElement>(null);
   const hasData = store.ds.vars.length > 0;
   const active = store.block(store.activeBlock);
@@ -146,7 +154,7 @@ export function App() {
   const confirmDiscard = () => !store.dirty || !hasData || window.confirm('目前的專案尚未儲存，確定要捨棄變更嗎？');
 
   const saveProject = async () => {
-    const json = serializeProject({ ds: store.ds, filter: store.filter, blocks: store.blocks, settings: store.settings }, APP);
+    const json = serializeProject({ ds: store.ds, filter: store.filter, blocks: store.blocks, settings: store.settings, split: store.split, weight: store.weight }, APP);
     download(await packProject(json), `${store.fileName}${PROJECT_EXT}`, 'application/octet-stream');
     store.markSaved();
     store.notify('專案檔已下載。檔案內含資料、變數定義、轉換規則、分析設定與結果。');
@@ -175,6 +183,38 @@ export function App() {
     } finally {
       setBusy(null);
     }
+  };
+
+  /** 合併檔案：讀入第二個檔案（不取代目前的資料），再開啟合併對話框 */
+  const openMergeFile = async (file: File, mode: MergeMode) => {
+    const ext = file.name.toLowerCase().split('.').pop() ?? '';
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const otherName = baseName(file.name);
+    try {
+      if (ext === 'pustat') {
+        setDialog({ kind: 'merge', mode, other: parseProject(await unpackProject(bytes)).ds, otherName });
+      } else if (ext === 'sav') {
+        if (!store.engineRef || es.state !== 'ready') return store.notify('讀取 .sav 需要統計引擎，請等引擎載入完成後再試一次。', 'error');
+        setBusy('讀取 SPSS 檔案…');
+        const res = datasetFromSav(await store.engineRef.readSav(bytes), bytes);
+        if (res.warnings.length) store.notify(res.warnings.join(' '), 'error');
+        setDialog({ kind: 'merge', mode, other: res.ds, otherName });
+      } else if (ext === 'xlsx' || ext === 'xls') {
+        const wb = await readWorkbook(bytes);
+        setDialog({ kind: 'import', merge: mode, source: { fileName: file.name, kind: 'excel', sheets: wb.sheets, sheetRows: wb.rows } });
+      } else {
+        setDialog({ kind: 'import', merge: mode, source: { fileName: file.name, kind: 'text', bytes } });
+      }
+    } catch (e) {
+      store.notify(`無法開啟檔案：${(e as Error).message}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pickMergeFile = (mode: MergeMode) => {
+    mergeMode.current = mode;
+    mergeInput.current?.click();
   };
 
   const finishImport = (ds: Dataset, warnings: string[], name: string) => {
@@ -272,6 +312,16 @@ export function App() {
         { label: '排序觀察值…', onClick: () => setDialog({ kind: 'sort' }), disabled: !hasData },
         { label: store.filter.enabled ? '篩選觀察值…（已啟用）' : '篩選觀察值…', onClick: () => setDialog({ kind: 'filter' }), disabled: !hasData },
         { label: '', separator: true },
+        {
+          label: '合併檔案',
+          children: [
+            { label: '新增觀察值…', onClick: () => pickMergeFile('cases'), disabled: !hasData },
+            { label: '新增變數…', onClick: () => pickMergeFile('vars'), disabled: !hasData },
+          ],
+        },
+        { label: store.split.length ? '分割檔案…（已啟用）' : '分割檔案…', onClick: () => setDialog({ kind: 'split' }), disabled: !hasData },
+        { label: store.weight ? '加權觀察值…（已啟用）' : '加權觀察值…', onClick: () => setDialog({ kind: 'weight' }), disabled: !hasData },
+        { label: '', separator: true },
         { label: store.settings.showValueLabels ? '資料檢視：顯示原始值' : '資料檢視：顯示值標籤', onClick: () => store.setSettings({ showValueLabels: !store.settings.showValueLabels }), disabled: !hasData },
         { label: '重新計算全部分析', onClick: () => store.rerunAll(), disabled: store.blocks.length === 0 },
       ],
@@ -359,6 +409,18 @@ export function App() {
         }}
       />
 
+      <input
+        ref={mergeInput}
+        type="file"
+        hidden
+        accept=".csv,.tsv,.txt,.xlsx,.xls,.sav,.pustat"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void openMergeFile(f, mergeMode.current);
+        }}
+      />
+
       <main className="main" ref={mainRef}>
         <div className="left" style={{ width: `${split}%` }}>
           {active && active.kind === 'analysis' ? (
@@ -409,6 +471,16 @@ export function App() {
                     篩選中：{store.selectedCount.toLocaleString()} / {store.ds.nrow.toLocaleString()}
                   </button>
                 )}
+                {store.split.length > 0 && (
+                  <button className="chip" onClick={() => setDialog({ kind: 'split' })} title="每個分析都依這些變數的組別各做一次；按一下修改或解除">
+                    分割依據：{store.splitNames.join('、')}
+                  </button>
+                )}
+                {store.weight && (
+                  <button className="chip" onClick={() => setDialog({ kind: 'weight' })} title="每個分析都以這個變數作為次數加權；按一下修改或解除">
+                    加權依據：{store.weightName}
+                  </button>
+                )}
                 {store.filterError && <span className="chip error">篩選條件有誤：{store.filterError}</span>}
                 <button className="icon-btn" onClick={() => store.undo()} disabled={!store.canUndo} title="復原 (Ctrl+Z)" aria-label="復原">
                   ↶
@@ -452,7 +524,21 @@ export function App() {
         )}
       </footer>
 
-      {dialog?.kind === 'import' && <ImportDialog source={dialog.source} onClose={() => setDialog(null)} onImport={(ds, w) => finishImport(ds, w, baseName(dialog.source.fileName))} />}
+      {dialog?.kind === 'import' && (
+        <ImportDialog
+          source={dialog.source}
+          onClose={() => setDialog(null)}
+          onImport={(ds, w) => {
+            const name = baseName(dialog.source.fileName);
+            if (!dialog.merge) return finishImport(ds, w, name);
+            if (w.length) store.notify(w.join(' '), 'error');
+            setDialog({ kind: 'merge', mode: dialog.merge, other: ds, otherName: name });
+          }}
+        />
+      )}
+      {dialog?.kind === 'merge' && <MergeDialog mode={dialog.mode} other={dialog.other} otherName={dialog.otherName} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'split' && <SplitDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'weight' && <WeightDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'compute' && <ComputeDialog editId={dialog.editId} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'recode' && <RecodeDialog editId={dialog.editId} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'reverse' && <ReverseDialog onClose={() => setDialog(null)} />}
@@ -496,7 +582,7 @@ function About({ onClose }: { onClose: () => void }) {
               <li>ggplot2 {info.ggplot2}</li>
             </ul>
           )}
-          <p className="hint">部分預設值與 SPSS 不同（例如 t 檢定同時列出 Welch 校正、ANOVA 效果量的選項），數字若與教材不同請參考差異清單。線性迴歸不提供逐步選取法。</p>
+          <p className="hint">部分預設值與 SPSS 不同（例如 t 檢定同時列出 Welch 校正、ANOVA 效果量的選項），數字若與教材不同請參考差異清單。線性迴歸不提供逐步選取法。集群分析以 R 內建的 kmeans 與 hclust 計算。</p>
         </div>
       </div>
     </div>

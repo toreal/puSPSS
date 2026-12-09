@@ -12,6 +12,24 @@ interface Manifest {
   packages: Record<string, string>;
 }
 
+/**
+ * 下載失敗時重試。套件庫約 55 MB、分成數段同時下載，連線不穩時任何一段中斷都會讓整個引擎啟動失敗，
+ * 所以每一段各自重試，最後仍失敗才回報，並指出是哪一個檔案。
+ */
+async function retry<T>(name: string, task: () => Promise<T>, attempts = 4): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 800 * 2 ** (i - 1)));
+    try {
+      return await task();
+    } catch (e) {
+      last = e;
+    }
+  }
+  const why = String((last as Error)?.message ?? last);
+  throw new Error(/^無法下載/.test(why) ? why : `無法下載 R 套件庫（${name}）：連線中斷，已重試 ${attempts - 1} 次。請確認網路連線後重新整理頁面；重新整理前請先儲存專案檔。`);
+}
+
 export class BrowserWebREngine extends WebREngineBase {
   manifest: Manifest | null = null;
 
@@ -21,36 +39,43 @@ export class BrowserWebREngine extends WebREngineBase {
     this.webR = new WebR({ baseUrl: base + 'webr/' });
     const ready = this.webR.init();
 
-    const manifest = (await (await fetch(base + 'rlib/manifest.json', { cache: 'no-cache' })).json()) as Manifest;
+    const manifest = (await retry('manifest.json', async () => (await fetch(base + 'rlib/manifest.json', { cache: 'no-cache' })).json())) as Manifest;
     this.manifest = manifest;
     let loaded = 0;
     onProgress?.({ stage: 'packages', loaded, total: manifest.bytes });
     const parts = await Promise.all(
-      manifest.parts.map(async (name) => {
-        const res = await fetch(`${base}rlib/${name}`);
-        if (!res.ok || !res.body) throw new Error(`無法下載 R 套件庫（${name}：HTTP ${res.status}）`);
-        const reader = res.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          size += value.length;
-          loaded += value.length;
-          onProgress?.({ stage: 'packages', loaded, total: manifest.bytes });
-        }
-        const buf = new Uint8Array(size);
-        let off = 0;
-        for (const c of chunks) {
-          buf.set(c, off);
-          off += c.length;
-        }
-        return buf;
+      manifest.parts.map((name) => {
+        // 這一段已經算進進度的位元組數；重試時要先扣回來
+        let mine = 0;
+        return retry(name, async () => {
+          loaded -= mine;
+          mine = 0;
+          const res = await fetch(`${base}rlib/${name}`);
+          if (!res.ok || !res.body) throw new Error(`無法下載 R 套件庫（${name}：HTTP ${res.status}）`);
+          const reader = res.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            size += value.length;
+            mine += value.length;
+            loaded += value.length;
+            onProgress?.({ stage: 'packages', loaded, total: manifest.bytes });
+          }
+          const buf = new Uint8Array(size);
+          let off = 0;
+          for (const c of chunks) {
+            buf.set(c, off);
+            off += c.length;
+          }
+          return buf;
+        });
       }),
     );
     onProgress?.({ stage: 'unpack' });
-    const metadata = await (await fetch(`${base}rlib/${manifest.metadata}`, { cache: 'no-cache' })).json();
+    const metadata = await retry(manifest.metadata, async () => (await fetch(`${base}rlib/${manifest.metadata}`, { cache: 'no-cache' })).json());
     // 以瀏覽器原生的 gzip 解壓，得到檔案系統映像（Blob），再由 webR 以 WORKERFS 掛載。
     // 檔案內容在 R 讀取時才從 Blob 取出，不需要先解開成上萬個檔案。
     const stream = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'));

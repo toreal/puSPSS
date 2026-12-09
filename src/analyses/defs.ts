@@ -57,7 +57,7 @@ export function defaultBuild(def: AnalysisDef, o: AnalysisOptions, extra: Record
     args[od.name] = o.opts[od.name] ?? od.default;
   }
   Object.assign(args, extra);
-  return { kind: 'jmv', req: { fn: def.fn!, args, roles } };
+  return { kind: 'jmv', req: { fn: def.fn!, args, roles, ...(def.pkg ? { pkg: def.pkg } : {}) } };
 }
 
 function blocks(o: AnalysisOptions): { blocks: string[][]; covs: string[]; factors: string[] } {
@@ -1127,6 +1127,83 @@ export const ANALYSES: AnalysisDef[] = [
     explain: '分析多個類別變數之間的關聯。交互作用項顯著表示這兩個變數有關聯。',
   },
 
+  // ---------------------------------------------------------------- 集群分析
+  {
+    id: 'clusterKM',
+    menu: '分類',
+    title: 'K 平均數集群分析',
+    titleEn: 'K-Means Cluster',
+    fn: 'kmeans',
+    pkg: 'pu',
+    rName: 'stats::kmeans',
+    phase: 2,
+    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, hint: '各變數的單位差異很大時，請勾選「先將變數標準化」。' }],
+    options: [
+      { name: 'k', type: 'number', label: '集群個數', default: 3, min: 2, max: 20, step: 1, group: '集群' },
+      b('standardize', '先將變數標準化（Z 分數）', false, '集群'),
+      b('anova', 'ANOVA 摘要表', true, '統計量'),
+      b('dist', '集群中心之間的距離', false, '統計量'),
+      b('plot', '集群中心剖面圖', false, '圖表'),
+    ],
+    syntax: (o) => {
+      const k = Number(o.opts.k ?? 3);
+      return [
+        `x <- na.omit(data[, ${rValue(vars(o, 'vars'))}, drop = FALSE])`,
+        ...(o.opts.standardize === true ? ['x <- scale(x)'] : []),
+        'set.seed(20240101)',
+        `km <- kmeans(x, centers = ${k}, nstart = 25, iter.max = 100)`,
+        'km$centers; km$size',
+      ].join('\n');
+    },
+    explain:
+      '把觀察值分成指定個數的集群，使同一集群內的觀察值彼此相似。「最後集群中心」是每一群在各變數上的平均數，用來描述各群的特徵。ANOVA 表只用來看哪些變數最能區分各群，不能當作假設檢定。可按「儲存集群成員」把分群結果存成新變數，再做交叉表或變異數分析。',
+  },
+  {
+    id: 'clusterH',
+    menu: '分類',
+    title: '階層集群分析',
+    titleEn: 'Hierarchical Cluster',
+    fn: 'hclust',
+    pkg: 'pu',
+    rName: 'stats::hclust',
+    phase: 2,
+    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, hint: '以歐氏距離平方衡量觀察值之間的距離；觀察值上限 2,000 個。' }],
+    options: [
+      {
+        name: 'method',
+        type: 'choice',
+        label: '集群方法',
+        default: 'average',
+        choices: [
+          { value: 'average', label: '組間連結（平均連結）' },
+          { value: 'ward', label: 'Ward 法' },
+          { value: 'single', label: '最近鄰法（單一連結）' },
+          { value: 'complete', label: '最遠鄰法（完全連結）' },
+          { value: 'centroid', label: '重心法' },
+          { value: 'median', label: '中位數法' },
+        ],
+        group: '集群',
+      },
+      { name: 'k', type: 'number', label: '集群個數', default: 3, min: 2, max: 20, step: 1, group: '集群' },
+      b('standardize', '先將變數標準化（Z 分數）', false, '集群'),
+      b('schedule', '群數凝聚過程', true, '統計量'),
+      b('means', '各集群的平均數', true, '統計量'),
+      b('dendPlot', '樹狀圖', true, '圖表'),
+    ],
+    syntax: (o) => {
+      const method = { average: 'average', ward: 'ward.D', single: 'single', complete: 'complete', centroid: 'centroid', median: 'median' }[String(o.opts.method ?? 'average')] ?? 'average';
+      return [
+        `x <- na.omit(data[, ${rValue(vars(o, 'vars'))}, drop = FALSE])`,
+        ...(o.opts.standardize === true ? ['x <- scale(x)'] : []),
+        `hc <- hclust(dist(x)^2, method = "${method}")`,
+        'plot(hc, hang = -1)',
+        `table(cutree(hc, k = ${Number(o.opts.k ?? 3)}))`,
+      ].join('\n');
+    },
+    explain:
+      '從每個觀察值自成一群開始，逐步把最相似的兩群合併。「群數凝聚過程」的係數若在某一階段突然變大，表示該次合併把差異很大的群併在一起，可在那之前停止，據此決定集群個數；樹狀圖呈現相同的資訊。',
+  },
+
   // -------------------------------------------------------------------- 圖表
   {
     id: 'chartHist',
@@ -1282,6 +1359,8 @@ const SPSS_MENU: Record<string, [string, string]> = {
   logRegMulti: ['迴歸', '多項式 Logistic'],
   logRegOrd: ['迴歸', '次序的'],
   logLinear: ['對數線性', '一般化'],
+  clusterKM: ['分類', 'K 平均數集群'],
+  clusterH: ['分類', '階層集群分析'],
   efa: ['維度縮減', '因子（探索性因素分析）'],
   pca: ['維度縮減', '因子（主成分分析）'],
   reliability: ['尺度', '信度分析'],
@@ -1299,7 +1378,7 @@ for (const def of ANALYSES) {
 }
 
 /** 「分析」選單下的分組順序 */
-export const ANALYZE_GROUPS = ['敘述統計', '比較平均數法', '一般線性模型', '相關', '迴歸', '對數線性', '維度縮減', '尺度', '無母數檢定'];
+export const ANALYZE_GROUPS = ['敘述統計', '比較平均數法', '一般線性模型', '相關', '迴歸', '對數線性', '分類', '維度縮減', '尺度', '無母數檢定'];
 export const CHART_MENU = '統計圖';
 
 export function defaultOptions(def: AnalysisDef): AnalysisOptions {
@@ -1348,6 +1427,7 @@ function rValue(v: unknown): string {
 export function rSyntax(def: AnalysisDef, o: AnalysisOptions): string | null {
   const built = build(def, o);
   if (built.kind !== 'jmv') return null;
+  if (def.syntax) return def.syntax(o);
   const lines = Object.entries(built.req.args).map(([k, v]) => `    ${k} = ${rValue(v)}`);
   return `jmv::${built.req.fn}(\n    data = data,\n${lines.join(',\n')})`;
 }

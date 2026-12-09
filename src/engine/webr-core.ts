@@ -57,6 +57,7 @@ export abstract class WebREngineBase implements ComputeEngine {
       await this.void('pu_set_meta(meta)', { meta: JSON.stringify({ vars: payload.vars }) });
       if (payload.filter) await this.void('pu_set_filter(f)', { f: payload.filter });
       else await this.void('pu_set_filter(NULL)');
+      await this.void('pu_set_case_opts(o)', { o: JSON.stringify({ split: payload.split ?? [], weight: payload.weight ?? null }) });
     });
   }
 

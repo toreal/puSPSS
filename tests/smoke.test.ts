@@ -57,6 +57,8 @@ const SLOTS: Record<string, AnalysisOptions['slots']> = {
   propTest2: { vars: ['性別'] },
   contTablesPaired: { rows: ['及格'], cols: ['高分'] },
   logLinear: { factors: ['性別', '及格'], counts: [] },
+  clusterKM: { vars: ['期中考', '期末考', '讀書時數'] },
+  clusterH: { vars: ['期中考', '期末考', '讀書時數'] },
   chartHist: { x: ['期中考'] },
   chartBar: { x: ['地區'] },
   chartBox: { y: ['期中考'], group: ['地區'] },

@@ -53,8 +53,15 @@ export interface RText {
 
 export type RItem = RTable | RImage | RGroup | RText;
 
+/** 分析產生、可存回資料集的變數（例如集群成員）；values 與資料列對齊，未納入分析的列為 null */
+export interface SavedVar {
+  name: string;
+  label: string;
+  values: (number | null)[];
+}
+
 export type RunResult =
-  | { ok: true; n: number; title?: string; items: RItem[]; warnings: string[] }
+  | { ok: true; n: number; title?: string; items: RItem[]; warnings: string[]; saved?: SavedVar[] }
   | { ok: false; error: string };
 
 export type Role = 'numeric' | 'factor' | 'auto';
@@ -63,6 +70,8 @@ export interface RunRequest {
   fn: string;
   args: Record<string, unknown>;
   roles: Record<string, Role>;
+  /** 'pu' 表示呼叫 runtime.R 內自行實作的分析（jmv 沒有的，例如集群分析）；未指定時呼叫 jmv */
+  pkg?: 'pu';
 }
 
 export interface ChartSpec {
@@ -100,6 +109,10 @@ export interface SyncPayload {
   vars: EngineVarMeta[];
   /** 篩選遮罩；null 表示不篩選 */
   filter: boolean[] | null;
+  /** 分割檔案：分組變數名稱；每一組各做一次分析 */
+  split?: string[];
+  /** 加權觀察值：加權變數名稱（次數加權） */
+  weight?: string | null;
 }
 
 export interface EngineInfo {
