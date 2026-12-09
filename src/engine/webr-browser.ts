@@ -87,12 +87,33 @@ export class BrowserWebREngine extends WebREngineBase {
       const size = parts.reduce((n, p) => n + p.length, 0);
       if (size !== manifest.bytes) throw new Error(`大小不符（應為 ${manifest.bytes} 位元組，實際 ${size}）`);
       onProgress?.({ stage: 'unpack' });
-      const stream = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'));
+      // 不用 new Response(stream).blob()：Chrome 會把來自串流的大型 Blob 寫到磁碟，
+      // 磁碟空間不足時直接失敗（錯誤訊息還是「Failed to fetch」）。改成自己讀出解壓後的區塊，在記憶體中組成 Blob。
+      const source = new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const p of parts) c.enqueue(p);
+          c.close();
+        },
+      });
+      const chunks: Uint8Array[] = [];
       try {
-        return await new Response(stream).blob();
+        const reader = (source as ReadableStream<BufferSource>).pipeThrough(new DecompressionStream('gzip')).getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+        }
       } catch {
         throw new Error('內容損毀');
       }
+      const image = new Blob(chunks as BlobPart[]);
+      try {
+        // 確認 Blob 真的讀得到（瀏覽器儲存空間不足時，建立不會報錯，讀取才會失敗）
+        await image.slice(-16).arrayBuffer();
+      } catch {
+        throw new Error('瀏覽器無法暫存解開後的套件庫，可能是電腦的磁碟空間不足');
+      }
+      return image;
     };
     let blob: Blob;
     try {
