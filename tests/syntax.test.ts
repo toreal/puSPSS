@@ -126,7 +126,7 @@ describe('SPSS 語法：資料指令與錯誤', () => {
     expect(translateExpr('RND(x ** 2) + SYSMIS(y)')).toBe('ROUND(x ^ 2) + MISSING(y)');
     expect(translateExpr("name EQ 'GE'")).toBe("name = 'GE'");
     expect(one('COMPUTE 總分 = 期中考 + 期末考.').actions[0]).toEqual({ t: 'compute', name: '總分', expr: '期中考 + 期末考' });
-    expect(one('SELECT IF (性別 EQ 1 AND 期末考 GE 60).').actions[0]).toEqual({ t: 'filter', expr: '(性別 = 1 AND 期末考 >= 60)' });
+    expect(one('SELECT IF (性別 EQ 1 AND 期末考 GE 60).').actions[0]).toEqual({ t: 'filter', and: true, expr: '(性別 = 1 AND 期末考 >= 60)' });
     expect(one('IF (期末考 GE 60) 通過 = 1.').actions[0]).toEqual({ t: 'compute', name: '通過', expr: '1', cond: '期末考 >= 60' });
   });
   it('RECODE 的各種規則', () => {
@@ -155,9 +155,9 @@ describe('SPSS 語法：資料指令與錯誤', () => {
 });
 
 describe('SPSS 語法：執行', () => {
-  it('依序套用資料設定並加入分析；失敗的指令不影響其他指令', () => {
+  it('依序套用資料設定並加入分析；失敗的指令不影響其他指令', async () => {
     const s = store();
-    const log = runSyntax(
+    const log = await runSyntax(
       ['COMPUTE 總分 = 期中考 + 期末考.', 'RECODE q1 (1=5)(2=4)(3=3)(4=2)(5=1) INTO q1r.', 'SPLIT FILE LAYERED BY 性別.', 'WEIGHT BY 不存在.', 'DESCRIPTIVES VARIABLES=總分 q1r.', 'TITLE "期末報告".'].join('\n'),
       s,
     );
@@ -176,11 +176,11 @@ describe('SPSS 語法：執行', () => {
     expect(s.blocks.some((b) => b.kind === 'text' && b.text === '期末報告')).toBe(true);
     expect(s.activeBlock).toBeNull();
   });
-  it('IF 對既有變數：條件不成立時保留原值；可以復原', () => {
+  it('IF 對既有變數：條件不成立時保留原值；可以復原', async () => {
     const s = store();
     const id = s.varByName('期末考')!.id;
     const before = s.ds.cols[id].slice();
-    expect(runSyntax('IF (期末考 LT 60) 期末考 = 60.', s).some((m) => m.kind === 'error')).toBe(false);
+    expect((await runSyntax('IF (期末考 LT 60) 期末考 = 60.', s)).some((m) => m.kind === 'error')).toBe(false);
     const after = s.ds.cols[id];
     // 999 是使用者定義的遺漏值：條件無法判斷，保留原值
     before.forEach((x, i) => expect(after[i]).toBe(x === null || x === 999 ? x : (x as number) < 60 ? 60 : x));
@@ -188,16 +188,21 @@ describe('SPSS 語法：執行', () => {
     s.undo();
     expect(s.ds.cols[id]).toEqual(before);
   });
-  it('SELECT IF 設成篩選；分析後才變更全域設定時提醒', () => {
+  it('SELECT IF 設成篩選，連續的 SELECT IF 會累加', async () => {
     const s = store();
-    const log = runSyntax('SELECT IF (性別 = 1).\nFREQUENCIES VARIABLES=年級.\nSPLIT FILE OFF.', s);
+    await runSyntax('SELECT IF (性別 = 1).\nFREQUENCIES VARIABLES=年級.\nSPLIT FILE OFF.', s);
     expect(s.filter).toEqual({ expr: '(性別 = 1)', enabled: true });
-    expect(s.selectedCount).toBeLessThan(s.ds.nrow);
-    expect(log.some((m) => m.kind === 'note' && m.text.includes('全域設定'))).toBe(true);
+    const n1 = s.selectedCount;
+    expect(n1).toBeLessThan(s.ds.nrow);
+    // 設定與語法結束時相同：結果跟隨全域設定，不固定
+    expect((s.blocks[0] as AnalysisBlock).scope).toBeUndefined();
+    await runSyntax('SELECT IF (年級 >= 3).', s);
+    expect(s.filter.expr).toBe('((性別 = 1)) AND ((年級 >= 3))');
+    expect(s.selectedCount).toBeLessThan(n1);
   });
-  it('分析缺少必要變數時不留下空的結果區塊', () => {
+  it('分析缺少必要變數時不留下空的結果區塊', async () => {
     const s = store();
-    const log = runSyntax('REGRESSION /DEPENDENT 期末考 /METHOD=STEPWISE 期末考 期中考.', s);
+    const log = await runSyntax('REGRESSION /DEPENDENT 期末考 /METHOD=STEPWISE 期末考 期中考.', s);
     expect(log[0].kind).toBe('error');
     expect(s.blocks.length).toBe(0);
   });

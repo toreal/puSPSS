@@ -221,7 +221,7 @@ describe('存活分析', () => {
     await engine.sync(payload(data));
   });
   it('Cox 迴歸：係數與 coxph（Breslow 法）一致', async () => {
-    const res = ok(await run('survCox', { time: ['讀書時數'], status: ['及格'], covs: ['期中考'], factors: ['性別'] }));
+    const res = ok(await run('survCox', { time: ['讀書時數'], status: ['及格'], covs: ['期中考'], factors: ['性別'] }, { ref: 'first' }));
     checkStrings(res.items);
     const d = frame(['讀書時數', '及格', '期中考'], ['性別']);
     const exp = await R(`local({ d <- ${d}; m <- survival::coxph(survival::Surv(v1, v2 == 1) ~ v3 + v4, d, ties = "breslow"); s <- summary(m); c(coef(m), s$coefficients[, "se(coef)"], s$logtest[["test"]]) })`);

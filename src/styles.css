@@ -285,3 +285,32 @@ figcaption.editable.empty { color: var(--muted); font-style: italic; opacity: 0;
 .syntax-log li.note span:last-child { color: #555; }
 .syntax-help { margin-top: 10px; }
 .statusbar .retry { margin-left: 8px; padding: 1px 10px; }
+
+/* 分析對話框的按鈕列、結果專用設定的說明 */
+.apanel-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.rnote.scope { border-left: 3px solid var(--accent, #2b6cb0); padding-left: 8px; }
+.rnote.scope button { margin-left: 4px; }
+
+/* 圖表建立器：圖庫與拖曳畫布 */
+.canvas { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.gallery { display: flex; flex-wrap: wrap; gap: 6px; }
+.gal { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 8px; min-width: 62px; font-size: 12px; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.gal.on { color: var(--accent, #1f5fa8); border-color: var(--accent, #1f5fa8); background: rgba(31, 95, 168, 0.07); font-weight: 600; }
+.canvas-grid { display: grid; grid-template-columns: 92px minmax(0, 1fr) 100px; grid-template-areas: 'panel panel panel' 'y preview group' '. x .'; gap: 6px; }
+.cz { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px; border: 1.5px dashed #9aa7b8; border-radius: 6px; background: #fafbfd; font-size: 12.5px; text-align: center; min-height: 54px; }
+.cz.drop { border-style: solid; border-color: var(--accent, #1f5fa8); background: rgba(31, 95, 168, 0.08); }
+.cz-title { color: var(--muted); font-size: 12px; }
+.cz-empty { color: var(--muted); font-size: 12px; }
+.cz-var { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px; cursor: grab; }
+.cz-var .vn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cz .arrow { padding: 0 6px; font-size: 12px; }
+.cz-panel { grid-area: panel; flex-direction: row; min-height: 36px; }
+.cz-y { grid-area: y; }
+.cz-group { grid-area: group; }
+.cz-x { grid-area: x; flex-direction: row; min-height: 36px; }
+.cz-preview { grid-area: preview; display: flex; align-items: center; justify-content: center; min-height: 230px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; text-align: center; }
+.cz-preview img { max-width: 100%; height: auto; max-height: 340px; }
+.stack-group { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 6px; }
+.apanel-vars.builder { grid-template-columns: minmax(140px, 190px) minmax(0, 1fr); }
+.cz-var .vn { max-width: 100%; }
+.cz-y .cz-var, .cz-group .cz-var { flex-wrap: wrap; justify-content: center; border-radius: 8px; }

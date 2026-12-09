@@ -264,13 +264,24 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
               {sv.label}
             </p>
           ))}
-          {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
-          {store.split.length > 0 && (
-            <p className="rnote">
-              已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析{store.splitMode === 'compare' ? '；欄位相同的表格併成一張比較' : ''}。
+          {block.scope ? (
+            <p className="rnote scope" onClick={(e) => e.stopPropagation()}>
+              這個結果固定採用語法執行當時的設定：{store.describeScope(block.scope)}。納入 {res.n.toLocaleString()} 個觀察值。{' '}
+              <button onClick={() => store.setBlockScope(block.id, null)} title="解除後，這個結果改為跟隨目前的分割、加權與篩選設定">
+                改用目前的設定
+              </button>
             </p>
+          ) : (
+            <>
+              {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
+              {store.split.length > 0 && (
+                <p className="rnote">
+                  已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析{store.splitMode === 'compare' ? '；欄位相同的表格併成一張比較' : ''}。
+                </p>
+              )}
+              {store.weight && <p className="rnote">觀察值已依「{store.weightName}」加權，加權後共 {res.n.toLocaleString()} 個觀察值。</p>}
+            </>
           )}
-          {store.weight && <p className="rnote">觀察值已依「{store.weightName}」加權，加權後共 {res.n.toLocaleString()} 個觀察值。</p>}
           {warnings.map((w, i) => (
             <p className="rwarn" key={i}>
               ⚠ {w}

@@ -2,7 +2,7 @@
 import { ANALYSIS_BY_ID, build, defaultOptions } from '../analyses/defs';
 import { friendlyError, type FriendlyError } from '../analyses/errors';
 import type { AnalysisOptions } from '../analyses/types';
-import type { ComputeEngine, DataOp, EngineInfo, EngineVarMeta, ProgressEvent, RItem, RunResult, SavData } from '../engine/types';
+import type { CaseScope, ComputeEngine, DataOp, EngineInfo, EngineVarMeta, ProgressEvent, RItem, RunResult, SavData } from '../engine/types';
 import { datasetFromSav } from './io';
 import { DEFAULT_FORMAT, type FormatSettings } from '../results/format';
 import { ExprError, compile, parseDate } from './expr';
@@ -34,6 +34,18 @@ export interface AnalysisBlock {
   error?: FriendlyError;
   /** 使用者改寫的圖表標題：原始標題（或圖名） -> 新標題 */
   captions?: Record<string, string>;
+  /**
+   * 這個結果專用的觀察值設定（SPSS 語法逐段執行時，每個程序採用當時的分割、加權與篩選）。
+   * 有設定時取代全域設定；split、weight 為變數 id，filter 為篩選算式。
+   */
+  scope?: BlockScope;
+}
+
+export interface BlockScope {
+  split: string[];
+  splitMode: SplitMode;
+  weight: string | null;
+  filter: string | null;
 }
 
 export interface TextBlock {
@@ -97,6 +109,8 @@ export class Store {
   dirty = false;
   engineStatus: EngineStatus = { state: 'idle' };
   toast: { text: string; kind: 'info' | 'error' } | null = null;
+  /** 「貼上語法」產生、等待語法視窗接手的 SPSS 語法；null 表示沒有 */
+  pendingSyntax: string | null = null;
 
   private engine: ComputeEngine | null = null;
   private engineFactory: (() => ComputeEngine) | null = null;
@@ -233,8 +247,22 @@ export class Store {
     this.splitMode = s.splitMode;
     this.weight = s.vars.some((v) => v.id === s.weight && v.type === 'numeric') ? s.weight : null;
   }
+  private batchDepth = 0;
+  private batchPushed = false;
+  /** 把 fn 裡的多次變更合併成一個復原步驟（語法的 DO IF、LOOP 使用） */
+  batch<T>(fn: () => T): T {
+    if (this.batchDepth++ === 0) this.batchPushed = false;
+    try {
+      return fn();
+    } finally {
+      this.batchDepth--;
+    }
+  }
   private commit(next: Partial<Snapshot>) {
-    this.undoStack.push(this.snapshot());
+    if (!(this.batchDepth > 0 && this.batchPushed)) {
+      this.undoStack.push(this.snapshot());
+      if (this.batchDepth > 0) this.batchPushed = true;
+    }
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
     this.redoStack = [];
     this.restore({ ...this.snapshot(), ...next });
@@ -572,7 +600,7 @@ export class Store {
   }
 
   // ---- 聚合與重新架構（在 R 端計算） ------------------------------------
-  private async runDataOp(op: DataOp): Promise<SavData | string> {
+  private async runDataOp(op: DataOp): Promise<(SavData & { weighted?: boolean }) | string> {
     if (!this.engine || this.engineStatus.state !== 'ready') return '這項功能需要統計引擎，請等引擎載入完成後再試一次';
     try {
       await this.syncEngine();
@@ -612,7 +640,7 @@ export class Store {
     const out = this.adopt(res);
     if (op.mode === 'replace') {
       this.commit({ vars: out.vars, cols: out.cols, nrow: out.nrow, filter: { expr: '', enabled: false } });
-      this.notify(`已聚合成 ${out.nrow.toLocaleString()} 列。可按復原回到原本的資料。`);
+      this.notify(`已聚合成 ${out.nrow.toLocaleString()} 列${res.weighted ? '（統計量已套用加權）' : ''}。可按復原回到原本的資料。`);
     } else {
       if (out.nrow !== this.ds.nrow) return '資料在計算期間已變動，請再試一次';
       this.commit({ vars: [...this.ds.vars, ...out.vars], cols: { ...this.ds.cols, ...out.cols } });
@@ -622,10 +650,15 @@ export class Store {
   }
 
   /** 重新架構（寬轉長、長轉寬）：以轉換後的資料取代目前資料，可復原。回傳錯誤訊息或 null */
-  async restructure(op: Extract<DataOp, { op: 'tolong' | 'towide' }>): Promise<string | null> {
+  async restructure(op: Extract<DataOp, { op: 'tolong' | 'towide' | 'transpose' }>): Promise<string | null> {
     if (op.op === 'tolong') {
-      const err = validateName(op.indexName, op.keep) ?? validateName(op.valueName, [...op.keep, op.indexName]);
-      if (err) return err;
+      const targets = op.stacks?.length ? op.stacks.map((s) => s.name) : [op.valueName ?? ''];
+      const seen = [...op.keep];
+      for (const n of [op.indexName, ...targets]) {
+        const err = validateName(n, seen);
+        if (err) return `「${n}」：${err}`;
+        seen.push(n);
+      }
     }
     const res = await this.runDataOp(op);
     if (typeof res === 'string') return res;
@@ -673,6 +706,16 @@ export class Store {
     return v ? null : '無法新增變數';
   }
 
+  /** 逐列計算條件式：true／false，條件含遺漏值而無法判斷時為 null。算式有誤時丟出例外 */
+  condValues(expr: string): (boolean | null)[] {
+    return evalTransform({ kind: 'compute', expr }, this.ds, this.ds.cols).map((x) => (x === null ? null : typeof x === 'number' ? x !== 0 : x === 'true'));
+  }
+
+  /** 逐列計算數值算式（LOOP 的上限等）；不是數值的結果視為遺漏值 */
+  numValues(expr: string): (number | null)[] {
+    return evalTransform({ kind: 'compute', expr }, this.ds, this.ds.cols).map((x) => (typeof x === 'number' ? x : null));
+  }
+
   /** 算式是否用到某個變數 */
   exprUses(expr: string, name: string): boolean {
     try {
@@ -686,13 +729,14 @@ export class Store {
    * 以算式的結果指定變數的值（一次性套用，不保存成規則，可復原）；算式可以用到這個變數原本的值。
    * cond 不為 null 時只有條件成立的觀察值會被指定，其餘保留原值（變數不存在時為遺漏值）。
    */
-  computeWhere(name: string, expr: string, cond: string | null): string | null {
+  computeWhere(name: string, expr: string, cond: string | boolean[] | null): string | null {
     const old = this.varByName(name);
     let out: CellValue[];
     let mask: boolean[] | null = null;
     try {
       out = evalTransform({ kind: 'compute', expr }, this.ds, this.ds.cols);
-      if (cond !== null) mask = evalFilter(cond, this.ds);
+      if (Array.isArray(cond)) mask = cond;
+      else if (cond !== null) mask = evalFilter(cond, this.ds);
     } catch (e) {
       return (e as Error).message;
     }
@@ -739,17 +783,69 @@ export class Store {
   }
 
   /** 以指定的變數與選項新增分析並立即計算（語法視窗使用）；不開啟對話框 */
-  addAnalysisWith(defId: string, slots: AnalysisOptions['slots'], opts: AnalysisOptions['opts']): string {
+  addAnalysisWith(defId: string, slots: AnalysisOptions['slots'], opts: AnalysisOptions['opts'], scope?: BlockScope): string {
     const def = ANALYSIS_BY_ID[defId];
     const options = defaultOptions(def);
     for (const k of Object.keys(slots)) if (k in options.slots) options.slots[k] = slots[k];
     for (const k of Object.keys(opts)) if (k in options.opts) options.opts[k] = opts[k];
-    const b: AnalysisBlock = { kind: 'analysis', id: newId(), defId, options, status: 'stale' };
+    const b: AnalysisBlock = { kind: 'analysis', id: newId(), defId, options, status: 'stale', ...(scope ? { scope } : {}) };
     this.blocks = [...this.blocks, b];
     this.dirty = true;
     this.emit();
     void this.runBlock(b.id);
     return b.id;
+  }
+
+  /** 把語法送到語法視窗（視窗會自動開啟並把語法接在原有內容後面） */
+  pasteSyntax(text: string) {
+    this.pendingSyntax = (this.pendingSyntax ? this.pendingSyntax + '\n' : '') + text;
+    this.emit();
+  }
+  takePendingSyntax(): string | null {
+    const t = this.pendingSyntax;
+    this.pendingSyntax = null;
+    return t;
+  }
+
+  /** 目前的全域觀察值設定，寫成 BlockScope 的形式 */
+  currentScope(): BlockScope {
+    return { split: [...this.split], splitMode: this.splitMode, weight: this.weight, filter: this.filter.enabled && this.filter.expr.trim() ? this.filter.expr : null };
+  }
+
+  /** 設定或解除（null）某個結果專用的觀察值設定；rerun 為 false 時不重算（設定與全域相同時使用） */
+  setBlockScope(id: string, scope: BlockScope | null, rerun = true) {
+    const b = this.block(id);
+    if (!b || b.kind !== 'analysis') return;
+    this.blocks = this.blocks.map((x) => {
+      if (x.id !== id || x.kind !== 'analysis') return x;
+      const { scope: _old, ...rest } = x;
+      return scope ? { ...rest, scope } : rest;
+    });
+    this.dirty = true;
+    this.emit();
+    if (rerun) void this.runBlock(id);
+  }
+
+  /** 結果專用設定的文字說明（顯示在結果卡片上） */
+  describeScope(sc: BlockScope): string {
+    const name = (id: string) => this.variable(id)?.name ?? '（已刪除的變數）';
+    const parts: string[] = [];
+    parts.push(sc.split.length ? `分割 ${sc.split.map(name).join('、')}${sc.splitMode === 'compare' ? '（比較群組）' : ''}` : '不分割');
+    parts.push(sc.weight ? `加權 ${name(sc.weight)}` : '不加權');
+    parts.push(sc.filter ? `篩選 ${sc.filter}` : '不篩選');
+    return parts.join('；');
+  }
+
+  private engineScope(sc: BlockScope): CaseScope {
+    let filter: boolean[] | null = null;
+    if (sc.filter) filter = evalFilter(sc.filter, this.ds);
+    const w = sc.weight ? this.variable(sc.weight) : undefined;
+    return {
+      split: sc.split.map((id) => this.variable(id)?.name).filter((n): n is string => !!n),
+      splitMode: sc.splitMode,
+      weight: w && w.type === 'numeric' ? w.name : null,
+      filter,
+    };
   }
 
   addText(after?: string, text = '') {
@@ -864,7 +960,8 @@ export class Store {
     let result: RunResult;
     try {
       await this.syncEngine();
-      result = built.kind === 'jmv' ? await this.engine.run(built.req) : await this.engine.chart(built.spec);
+      const scope = b.scope ? this.engineScope(b.scope) : undefined;
+      result = built.kind === 'jmv' ? await this.engine.run(scope ? { ...built.req, scope } : built.req) : await this.engine.chart(scope ? { ...built.spec, scope } : built.spec);
     } catch (e) {
       result = { ok: false, error: String((e as Error).message ?? e) };
     }
@@ -921,6 +1018,11 @@ function localizeGroupErrors(items: RItem[]) {
       const fe = friendlyError(it.content);
       it.name = 'pu_error_zh';
       it.content = `這一組無法完成分析：${fe.message}。${fe.hint ?? ''}`;
+    } else if (it.type === 'text' && it.name === 'pu_note') {
+      // 分析中某一張表無法產生的說明（其餘結果照常列出）
+      const fe = friendlyError(it.content);
+      it.name = 'pu_error_zh';
+      it.content = `${fe.message}。${fe.hint ?? ''}`;
     }
   }
 }
@@ -930,6 +1032,8 @@ function dataOpError(e: string): string {
   if (/PU_WIDENAINDEX/.test(e)) return '索引變數有遺漏值，請先補上或篩選掉這些觀察值';
   if (/PU_WIDEMANY/.test(e)) return '索引變數的相異值超過 100 個，會產生太多變數';
   if (/PU_RESHAPEFEW/.test(e)) return '請選擇至少 2 個要堆疊的變數';
+  if (/PU_RESHAPEUNEQ/.test(e)) return '每一個目標變數要堆疊的變數個數必須相同';
+  if (/PU_TRANSBIG/.test(e)) return '轉置最多處理 1,000 個觀察值（每個觀察值會變成一個變數）';
   const fe = friendlyError(e);
   return fe.message === '分析無法完成' ? `無法完成：${e}` : fe.message;
 }

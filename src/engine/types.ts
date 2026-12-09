@@ -66,7 +66,17 @@ export type RunResult =
 
 export type Role = 'numeric' | 'factor' | 'auto';
 
+/** 個別結果專用的觀察值設定：取代全域的分割、加權與篩選（SPSS 語法逐段生效時使用） */
+export interface CaseScope {
+  split: string[];
+  splitMode: 'separate' | 'compare';
+  weight: string | null;
+  /** 篩選遮罩；null 表示不篩選 */
+  filter: boolean[] | null;
+}
+
 export interface RunRequest {
+  scope?: CaseScope;
   fn: string;
   args: Record<string, unknown>;
   roles: Record<string, Role>;
@@ -99,6 +109,31 @@ export interface ChartSpec {
   error?: 'ci' | 'se' | 'none';
   width?: number;
   height?: number;
+  scope?: CaseScope;
+  /** 圖表編輯器的外觀設定 */
+  style?: ChartStyle;
+}
+
+export interface ChartStyle {
+  /** 配色：grey 灰階（預設）、color 彩色、或自訂的單一顏色（#rrggbb，沒有分組時使用） */
+  palette?: 'grey' | 'color';
+  color?: string;
+  /** 基本字級（pt） */
+  fontSize?: number;
+  font?: 'sans' | 'serif';
+  /** Y 軸與 X 軸（連續軸才有效）的範圍與刻度間距 */
+  ymin?: number;
+  ymax?: number;
+  ystep?: number;
+  xmin?: number;
+  xmax?: number;
+  xstep?: number;
+  grid?: boolean;
+  legend?: 'bottom' | 'right' | 'top' | 'none';
+  /** 在長條上標示數值 */
+  labels?: boolean;
+  /** 長條圖轉成橫向 */
+  flip?: boolean;
 }
 
 export interface EngineVarMeta {
@@ -131,10 +166,21 @@ export interface SyncPayload {
 /** 資料管理作業（聚合、重新架構）：在 R 端計算，回傳新的變數 */
 export type DataOp =
   | { op: 'aggregate'; by: string[]; aggs: { src: string; fn: string; name: string }[]; count: string | null; mode: 'replace' | 'add' }
-  | { op: 'tolong'; keep: string[]; stack: string[]; indexName: string; valueName: string; dropMissing: boolean }
+  | {
+      op: 'tolong';
+      keep: string[];
+      /** 只有一組要堆疊的變數時的寫法 */
+      stack?: string[];
+      valueName?: string;
+      /** 同時建立多個目標變數：每一組的變數個數必須相同 */
+      stacks?: { name: string; vars: string[] }[];
+      indexName: string;
+      dropMissing: boolean;
+    }
+  | { op: 'transpose'; vars: string[]; names: string | null }
   | { op: 'towide'; id: string[]; index: string; values: string[]; keep: string[] };
 
-export type DataOpResult = ({ ok: true } & SavData) | { ok: false; error: string };
+export type DataOpResult = ({ ok: true; weighted?: boolean } & SavData) | { ok: false; error: string };
 
 export interface EngineInfo {
   r: string;

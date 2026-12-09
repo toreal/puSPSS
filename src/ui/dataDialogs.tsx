@@ -381,7 +381,9 @@ export function AggregateDialog(props: { onClose: () => void }) {
         以聚合後的資料取代目前的資料（每一組一列）
       </label>
       {error && <div className="field-error" role="alert">{error}</div>}
-      <p className="hint">計算時會套用篩選條件與使用者定義的遺漏值，不套用加權。分組變數的遺漏值自成一組。結果可以復原。</p>
+      <p className="hint">
+        計算時會套用篩選條件與使用者定義的遺漏值{store.weight ? `，並以「${store.weightName}」加權（與 SPSS 相同：個數為加權後的個數）` : ''}。分組變數的遺漏值自成一組。結果可以復原。
+      </p>
     </Modal>
   );
 }
@@ -393,7 +395,11 @@ export function RestructureDialog(props: { onClose: () => void }) {
   const all = store.ds.vars;
   const ids = all.map((v) => v.id);
   const nameOf = (id: string) => store.variable(id)?.name ?? '';
-  const [dir, setDir] = useState<'tolong' | 'towide'>('tolong');
+  const [dir, setDir] = useState<'tolong' | 'towide' | 'transpose'>('tolong');
+  // 寬轉長時額外的目標變數（第一個目標變數沿用 stack、valueName）
+  const [more, setMore] = useState<{ name: string; vars: string[] }[]>([]);
+  const [flipVars, setFlipVars] = useState<string[]>([]);
+  const [flipNames, setFlipNames] = useState('');
   const [stack, setStack] = useState<string[]>([]);
   const [indexName, setIndexName] = useState(uniqueName('索引', all.map((v) => v.name)));
   const [valueName, setValueName] = useState(uniqueName('數值', all.map((v) => v.name)));
@@ -409,8 +415,15 @@ export function RestructureDialog(props: { onClose: () => void }) {
     setError(null);
     if (dir === 'tolong') {
       if (stack.length < 2) return setError('請選擇至少 2 個要堆疊的變數');
+      if (more.some((g) => g.vars.length !== stack.length)) return setError(`每一個目標變數要堆疊的變數個數必須相同（第一個目標變數有 ${stack.length} 個）`);
       setBusy(true);
-      err = await store.restructure({ op: 'tolong', stack: stack.map(nameOf), keep: ids.filter((id) => !stack.includes(id)).map(nameOf), indexName: indexName.trim(), valueName: valueName.trim(), dropMissing });
+      const stacks = [{ name: valueName.trim(), vars: stack.map(nameOf) }, ...more.map((g) => ({ name: g.name.trim(), vars: g.vars.map(nameOf) }))];
+      const used = [...stack, ...more.flatMap((g) => g.vars)];
+      err = await store.restructure({ op: 'tolong', stacks, keep: ids.filter((id) => !used.includes(id)).map(nameOf), indexName: indexName.trim(), dropMissing });
+    } else if (dir === 'transpose') {
+      if (!flipVars.length) return setError('請選擇至少一個要轉置的變數');
+      setBusy(true);
+      err = await store.restructure({ op: 'transpose', vars: flipVars.map(nameOf), names: flipNames ? nameOf(flipNames) : null });
     } else {
       if (!idVars.length) return setError('請選擇至少一個識別變數');
       if (!index) return setError('請選擇索引變數');
@@ -445,11 +458,36 @@ export function RestructureDialog(props: { onClose: () => void }) {
         <input type="radio" name="rs-dir" checked={dir === 'towide'} onChange={() => setDir('towide')} />
         長格式轉寬格式（把多列展開成多個變數，一個人只留一列）
       </label>
-      {dir === 'tolong' ? (
+      <label className="check">
+        <input type="radio" name="rs-dir" checked={dir === 'transpose'} onChange={() => setDir('transpose')} />
+        轉置（變數變成觀察值，觀察值變成變數）
+      </label>
+      {dir === 'transpose' ? (
+        <>
+          <p className="hint">每個選取的變數變成一列，原本的每個觀察值變成一個變數。最多 1,000 個觀察值；文字變數的值會變成遺漏值。</p>
+          <div className="field-label">要轉置的變數</div>
+          <CheckList ids={all.filter((v) => v.type === 'numeric').map((v) => v.id)} picked={flipVars} onChange={setFlipVars} />
+          <div className="form-row">
+            <label>
+              新變數的名稱取自
+              <select value={flipNames} onChange={(e) => setFlipNames(e.target.value)}>
+                <option value="">（自動命名 var001、var002…）</option>
+                {all
+                  .filter((v) => !flipVars.includes(v.id))
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+        </>
+      ) : dir === 'tolong' ? (
         <>
           <p className="hint">例如前測、後測、追蹤三個變數，轉成「時間點」與「分數」兩個變數，每位學生變成三列。線性混合模型需要長格式。</p>
           <div className="field-label">要堆疊的變數（依勾選順序）</div>
-          <CheckList ids={ids} picked={stack} onChange={setStack} />
+          <CheckList ids={ids.filter((id) => !more.some((g) => g.vars.includes(id)))} picked={stack} onChange={setStack} />
           <div className="form-row">
             <label>
               索引變數名稱
@@ -460,9 +498,33 @@ export function RestructureDialog(props: { onClose: () => void }) {
               <input type="text" value={valueName} onChange={(e) => setValueName(e.target.value)} />
             </label>
           </div>
+          {more.map((g, i) => (
+            <div key={i} className="stack-group">
+              <div className="form-row">
+                <label>
+                  第 {i + 2} 個目標變數的名稱
+                  <input type="text" value={g.name} onChange={(e) => setMore(more.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                </label>
+                <button className="icon-btn danger" aria-label={`移除第 ${i + 2} 個目標變數`} onClick={() => setMore(more.filter((_, j) => j !== i))}>
+                  ✕
+                </button>
+              </div>
+              <div className="field-label">要堆疊的變數（依勾選順序，個數須與第一個目標變數相同）</div>
+              <CheckList
+                ids={ids.filter((id) => !stack.includes(id) && !more.some((x, j) => j !== i && x.vars.includes(id)))}
+                picked={g.vars}
+                onChange={(vs) => setMore(more.map((x, j) => (j === i ? { ...x, vars: vs } : x)))}
+              />
+            </div>
+          ))}
+          <div className="form-row">
+            <button onClick={() => setMore([...more, { name: uniqueName(`數值${more.length + 2}`, [...all.map((v) => v.name), valueName, ...more.map((x) => x.name)]), vars: [] }])} title="同時把另一組變數疊成第二個變數，例如前測分數與前測時間各有三次測量">
+              ＋ 新增目標變數
+            </button>
+          </div>
           <label className="check">
             <input type="checkbox" checked={dropMissing} onChange={(e) => setDropMissing(e.target.checked)} />
-            數值為遺漏值的列不產生
+            數值為遺漏值的列不產生（有多個目標變數時，全部都是遺漏值才不產生）
           </label>
           <p className="hint">其餘變數會保留，每一列重複原本的值。索引變數為 1、2、3…，值標籤是原本的變數名稱。</p>
         </>

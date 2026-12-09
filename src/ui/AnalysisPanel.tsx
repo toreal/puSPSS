@@ -4,10 +4,70 @@ import { ANALYSIS_BY_ID, optionEnabled } from '../analyses/defs';
 import type { AnalysisDef, OptionDef, SlotDef } from '../analyses/types';
 import type { Variable } from '../data/model';
 import type { AnalysisBlock } from '../data/store';
+import type { RItem } from '../engine/types';
+import { svgDataUrl } from '../results/svg';
+import { PASTEABLE, spssSyntax } from '../syntax/paste';
 import { useStore } from './hooks';
 import { MeasureBadge } from './Modal';
 
 type Pair = { i1: string | null; i2: string | null };
+
+function firstImage(items: RItem[]): string | null {
+  for (const it of items) {
+    if (it.type === 'image') return it.svg;
+    if (it.type === 'group') {
+      const s = firstImage(it.items);
+      if (s) return s;
+    }
+  }
+  return null;
+}
+
+/** 圖表建立器圖庫的小圖示 */
+function GalleryIcon({ type }: { type: string }) {
+  const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
+      {type === 'barx' && (
+        <g fill="currentColor" stroke="none">
+          <rect x="4" y="12" width="6" height="12" />
+          <rect x="14" y="5" width="6" height="19" />
+          <rect x="24" y="15" width="6" height="9" />
+        </g>
+      )}
+      {type === 'line' && <polyline {...p} points="3,20 11,10 19,15 31,4" />}
+      {type === 'area' && <polygon fill="currentColor" opacity="0.55" points="3,24 3,18 11,9 19,14 31,5 31,24" />}
+      {type === 'pie' && (
+        <g {...p}>
+          <circle cx="17" cy="13" r="10" />
+          <path d="M17 13 L17 3 M17 13 L26 18" />
+        </g>
+      )}
+      {type === 'scatter' && (
+        <g fill="currentColor" stroke="none">
+          {[[6, 19], [10, 14], [14, 17], [18, 10], [22, 12], [26, 6], [29, 9]].map(([x, y]) => (
+            <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" />
+          ))}
+        </g>
+      )}
+      {type === 'hist' && (
+        <g fill="currentColor" stroke="none">
+          <rect x="3" y="18" width="5" height="6" />
+          <rect x="9" y="11" width="5" height="13" />
+          <rect x="15" y="4" width="5" height="20" />
+          <rect x="21" y="9" width="5" height="15" />
+          <rect x="27" y="17" width="5" height="7" />
+        </g>
+      )}
+      {type === 'box' && (
+        <g {...p}>
+          <rect x="11" y="8" width="12" height="11" />
+          <path d="M11 13 H23 M17 8 V3 M17 19 V24 M13 3 H21 M13 24 H21" />
+        </g>
+      )}
+    </svg>
+  );
+}
 
 function accepts(slot: SlotDef, v: Variable): boolean {
   if (slot.numericOnly && v.type !== 'numeric') return false;
@@ -179,13 +239,58 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
     });
   };
 
+  const dropOn = (slot: SlotDef, e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(null);
+    const d = readDrag(e);
+    if (!d || d.from === slot.name) return;
+    const okNames = d.names.filter((n) => {
+      const v = store.varByName(n);
+      return v && accepts(slot, v);
+    });
+    addTo(slot, d.names);
+    const src = d.from ? def.slots.find((x) => x.name === d.from) : undefined;
+    if (src && src.kind !== 'pairs') for (const n of okNames) removeFrom(src, n);
+  };
+
+  // 圖表建立器：畫布上的放置區（X 軸、Y 軸、分組、面板），可拖曳，也可選取變數後按 ➜
+  const isBuilder = def.id === 'chartBuilder';
+  const zone = (name: string, cls: string, title: string) => {
+    const slot = def.slots.find((x) => x.name === name)!;
+    const cur = ((block.options.slots[name] ?? []) as string[])[0];
+    const v = cur ? store.varByName(cur) : undefined;
+    return (
+      <div className={`cz ${cls}${dragOver === name ? ' drop' : ''}`} role="group" aria-label={slot.label} title={slot.hint} onDragOver={(e) => allowDrop(e, name)} onDragLeave={() => setDragOver(null)} onDrop={(e) => dropOn(slot, e)}>
+        <span className="cz-title">{title}</span>
+        {cur ? (
+          <span className="cz-var" draggable onDragStart={(e) => startDrag(e, [cur], name)}>
+            {v && <MeasureBadge measure={v.measure} />}
+            <span className="vn">{cur}</span>
+            <button className="icon-btn" aria-label={`移除 ${cur}`} onClick={() => removeFrom(slot, cur)}>
+              ✕
+            </button>
+          </span>
+        ) : (
+          <span className="cz-empty">拖曳變數到這裡</span>
+        )}
+        <button className="arrow" disabled={picked.length === 0} onClick={() => addTo(slot, picked)} aria-label={`把選取的變數加入「${slot.label}」`} title="加入選取的變數">
+          ➜
+        </button>
+      </div>
+    );
+  };
+  const preview = block.result?.ok ? firstImage(block.result.items) : null;
+  const typeOpt = def.options.find((od) => od.name === 'type');
+  const curType = String(block.options.opts.type ?? 'barx');
+
   const firstSlotFor = (v: Variable) => def.slots.find((s) => accepts(s, v) && (s.multiple || usedIn(s).length === 0)) ?? def.slots.find((s) => accepts(s, v));
 
   const q = search.trim().toLowerCase();
   const list = store.ds.vars.filter((v) => !q || v.name.toLowerCase().includes(q) || v.label.toLowerCase().includes(q));
 
   const groups: string[] = [];
-  for (const od of def.options) if (!groups.includes(od.group)) groups.push(od.group);
+  // 圖表建立器的圖表類型改由畫布上方的圖庫選取
+  for (const od of def.options) if (!groups.includes(od.group) && !(def.id === 'chartBuilder' && od.name === 'type')) groups.push(od.group);
 
   return (
     <section className="apanel" aria-label={`${def.title} 設定`}>
@@ -194,12 +299,27 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
           <h2>{def.title}</h2>
           <div className="en">{def.titleEn}{def.rName ? ` · ${def.rName}` : def.fn ? ` · jmv::${def.fn}` : ''}</div>
         </div>
-        <button className="primary" onClick={() => store.setActive(null)} title="關閉設定面板，回到資料（結果會保留）">
-          完成
-        </button>
+        <div className="apanel-actions">
+          {PASTEABLE.has(def.id) && (
+            <button
+              onClick={() => {
+                const r = spssSyntax(def, block.options, { values: (n) => { const v = store.varByName(n); return v ? store.ds.cols[v.id].filter((x) => x !== null && !v.missing.includes(x as never)) : []; } });
+                if (!r.syntax) return setHint(r.notes[0] ?? '目前的設定無法產生語法');
+                setHint(null);
+                store.pasteSyntax([`* ${def.title}.`, ...r.notes.map((n) => `* 注意：${n.replace(/\./g, '．')}.`), r.syntax].join('\n'));
+              }}
+              title="把目前的設定轉成 SPSS 語法，放進語法視窗（檔案 → SPSS 語法）"
+            >
+              貼上語法
+            </button>
+          )}
+          <button className="primary" onClick={() => store.setActive(null)} title="關閉設定面板，回到資料（結果會保留）">
+            完成
+          </button>
+        </div>
       </header>
       <div className="apanel-body">
-        <div className="apanel-vars">
+        <div className={`apanel-vars${isBuilder ? ' builder' : ''}`}>
           <div className="avail">
             <input type="search" placeholder="搜尋變數…" aria-label="搜尋變數" value={search} onChange={(e) => setSearch(e.target.value)} />
             <ul
@@ -254,7 +374,38 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
               })}
             </ul>
           </div>
-          <div className="slots">
+          {isBuilder && (
+            <div className="canvas" aria-label="圖表畫布">
+              <div className="gallery" role="radiogroup" aria-label="圖表類型">
+                {typeOpt?.type === 'choice' &&
+                  typeOpt.choices.map((c) => (
+                    <button key={c.value} role="radio" aria-checked={curType === c.value} className={`gal${curType === c.value ? ' on' : ''}`} onClick={() => store.updateOptions(block.id, (o) => void (o.opts.type = c.value))} title={c.label}>
+                      <GalleryIcon type={c.value} />
+                      <span>{c.label}</span>
+                    </button>
+                  ))}
+              </div>
+              <div className="canvas-grid">
+                {zone('panel', 'cz-panel', '面板')}
+                {zone('y', 'cz-y', curType === 'box' ? 'Y 軸（變數）' : 'Y 軸')}
+                <div className="cz-preview">
+                  {preview ? (
+                    <img src={svgDataUrl(preview)} alt="圖表預覽" />
+                  ) : (
+                    <span className="cz-empty">{block.status === 'running' ? '繪圖中…' : (block.error?.message ?? block.message ?? '把左側的變數拖曳到 X 軸、Y 軸、分組或面板，圖表會即時更新')}</span>
+                  )}
+                </div>
+                {zone('group', 'cz-group', '分組（圖例）')}
+                {zone('x', 'cz-x', curType === 'box' ? 'X 軸（分組，可不放）' : 'X 軸')}
+              </div>
+              {hint && (
+                <div className="slot-hint" role="alert">
+                  {hint}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="slots" hidden={isBuilder}>
             {def.slots.map((slot) => {
               const val = block.options.slots[slot.name] ?? [];
               const canAdd = picked.length > 0;
@@ -280,19 +431,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                     aria-label={slot.label}
                     onDragOver={(e) => allowDrop(e, slot.name)}
                     onDragLeave={() => setDragOver(null)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDragOver(null);
-                      const d = readDrag(e);
-                      if (!d || d.from === slot.name) return;
-                      const okNames = d.names.filter((n) => {
-                        const v = store.varByName(n);
-                        return v && accepts(slot, v);
-                      });
-                      addTo(slot, d.names);
-                      const src = d.from ? def.slots.find((x) => x.name === d.from) : undefined;
-                      if (src && src.kind !== 'pairs') for (const n of okNames) removeFrom(src, n);
-                    }}
+                    onDrop={(e) => dropOn(slot, e)}
                   >
                     {slot.kind === 'pairs'
                       ? (val as Pair[]).map((p, i) => (

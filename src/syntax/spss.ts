@@ -2,6 +2,7 @@
 // 只做「解析」，不做任何統計計算；解析結果交給 run.ts 套用到 Store。
 import type { AnalysisOptions, SlotValue } from '../analyses/types';
 import type { RecodeRule } from '../data/model';
+import { expandSyntax, splitCommands, type RawCommand } from './expand';
 
 export interface VarInfo {
   name: string;
@@ -13,11 +14,19 @@ export type Action =
   | { t: 'analysis'; defId: string; slots: Record<string, SlotValue>; opts: AnalysisOptions['opts'] }
   | { t: 'split'; vars: string[]; mode: 'separate' | 'compare' }
   | { t: 'weight'; name: string | null }
-  | { t: 'filter'; expr: string | null }
+  | { t: 'filter'; expr: string | null; /** SELECT IF：與目前的篩選條件同時成立（累加） */ and?: boolean }
   | { t: 'sort'; keys: { name: string; desc: boolean }[] }
   | { t: 'compute'; name: string; expr: string; /** IF 指令的條件：只有條件成立的觀察值才會被指定新值 */ cond?: string }
   | { t: 'recode'; sources: string[]; rules: RecodeRule[]; into: string[] }
   | { t: 'text'; text: string }
+  | { t: 'doif'; branches: { cond: string | null; body: Action[] }[] }
+  | { t: 'loop'; index?: { name: string; from: number; to: string; by: number }; whileCond?: string; untilCond?: string; body: Action[] }
+  | { t: 'break' }
+  | { t: 'temporary' }
+  | { t: 'aggregate'; by: string[]; aggs: { src: string; fn: string; name: string }[]; count: string | null; mode: 'replace' | 'add' }
+  | { t: 'tolong'; stacks: { name: string; vars: string[] }[]; indexName: string; keep: string[] | null; dropMissing: boolean }
+  | { t: 'towide'; id: string[]; index: string; drop: string[] }
+  | { t: 'transpose'; vars: string[]; names: string | null }
   | { t: 'noop' };
 
 export interface ParsedCommand {
@@ -58,6 +67,8 @@ const isSym = (t: Tok | undefined, v: string) => !!t && t.k === 'sym' && t.v ===
 
 interface Sub {
   name: string;
+  /** 子指令名稱的原始寫法（AGGREGATE 的目標變數名稱需要保留大小寫） */
+  orig?: string;
   toks: Tok[];
 }
 
@@ -76,6 +87,7 @@ function subcommands(toks: Tok[]): Sub[] {
     if (!first) continue;
     // 子指令名稱可能帶括號，例如 HISTOGRAM(NORMAL)、SCATTERPLOT(BIVAR)
     s.name = first.v.toUpperCase();
+    s.orig = first.v;
     if (isSym(s.toks[0], '(')) {
       const close = s.toks.findIndex((t) => isSym(t, ')'));
       if (close > 0) {
@@ -239,9 +251,11 @@ const COMMANDS: [string, Handler][] = [
       const w = words(ph.toks);
       if (w.includes('TUKEY')) opts.phMethod = 'tukey';
       else if (w.includes('GH')) opts.phMethod = 'gamesHowell';
-      opts.phExtra = [w.includes('LSD') && 'lsd', (w.includes('BONFERRONI') || w.includes('BTUKEY')) && 'bonferroni', w.includes('SIDAK') && 'sidak', w.includes('SCHEFFE') && 'scheffe'].filter((x): x is string => !!x);
+      opts.phExtra = [w.includes('LSD') && 'lsd', (w.includes('BONFERRONI') || w.includes('BTUKEY')) && 'bonferroni', w.includes('SIDAK') && 'sidak', w.includes('SCHEFFE') && 'scheffe', w.includes('SNK') && 'snk', w.includes('DUNCAN') && 'duncan', w.includes('DUNNETT') && 'dunnett'].filter((x): x is string => !!x);
       if (w.includes('TUKEY') && w.includes('GH')) notes.push('Tukey 與 Games-Howell 一次只能擇一，已採用 Tukey');
-      const other = w.filter((x) => !['TUKEY', 'GH', 'LSD', 'BONFERRONI', 'SIDAK', 'SCHEFFE', 'ALPHA'].includes(x));
+      // DUNNETT(1) 表示以第一組為控制組；未指定時為最後一組
+      if (w.includes('DUNNETT')) opts.dunnettRef = paren(ph.toks, 'DUNNETT') === 1 ? 'first' : 'last';
+      const other = w.filter((x) => !['TUKEY', 'GH', 'LSD', 'BONFERRONI', 'SIDAK', 'SCHEFFE', 'SNK', 'DUNCAN', 'DUNNETT', 'ALPHA'].includes(x));
       if (other.length) notes.push(`不支援的事後比較方法已忽略：${other.join('、')}`);
     }
     const st = subs.find((s) => s.name === 'STATISTICS');
@@ -290,6 +304,10 @@ const COMMANDS: [string, Handler][] = [
     if (ce) Object.assign(opts, { obs: has(ce.toks, 'COUNT', 'ALL') || !has(ce.toks, 'ROW', 'COLUMN', 'TOTAL', 'EXPECTED'), exp: has(ce.toks, 'EXPECTED', 'ALL'), pcRow: has(ce.toks, 'ROW', 'ALL'), pcCol: has(ce.toks, 'COLUMN', 'ALL'), pcTot: has(ce.toks, 'TOTAL', 'ALL') });
     if (rows.length > 1 || cols.length > 1) notes.push('一次列出多個列或欄變數時，每一種組合各產生一張交叉表');
     const out: Action[] = [];
+    if (st && has(st.toks, 'MCNEMAR')) {
+      for (const r of rows) for (const c of cols) out.push(analysis('contTablesPaired', { rows: [r], cols: [c] }, { exact: true, pcRow: !!ce && has(ce.toks, 'ROW'), pcCol: !!ce && has(ce.toks, 'COLUMN') }));
+      if (!has(st.toks, 'CHISQ', 'PHI', 'CC', 'ALL')) return out;
+    }
     for (const r of rows) for (const c of cols) out.push(analysis('contTables', { rows: [r], cols: [c], layers }, opts));
     return out;
   }],
@@ -304,13 +322,18 @@ const COMMANDS: [string, Handler][] = [
     const common = { collin: !!st && has(st.toks, 'COLLIN', 'TOL'), ci: !!st && has(st.toks, 'CI') };
     const kind = up(methods[0].toks[0]);
     const xs = (m: Sub) => ctx.all(m.toks.slice(1), '自變數');
-    if (['STEPWISE', 'FORWARD', 'BACKWARD'].includes(kind)) {
-      if (methods.length > 1) notes.push('只採用第一個 /METHOD 子指令');
-      const opts: AnalysisOptions['opts'] = { method: kind.toLowerCase(), ...common };
+    const STEP = ['STEPWISE', 'FORWARD', 'BACKWARD'];
+    // 「ENTER 區塊 + 逐步區塊」：第一個區塊強迫進入，第二個區塊逐步選取
+    const stepAt = STEP.includes(kind) ? 0 : kind === 'ENTER' && methods[1] && STEP.includes(up(methods[1].toks[0])) ? 1 : -1;
+    if (stepAt >= 0) {
+      if (methods.length > stepAt + 1) notes.push(`只採用前 ${stepAt + 1} 個 /METHOD 子指令`);
+      const opts: AnalysisOptions['opts'] = { method: up(methods[stepAt].toks[0]).toLowerCase(), ...common };
       const pin = crit ? paren(crit.toks, 'PIN') : null, pout = crit ? paren(crit.toks, 'POUT') : null;
       if (pin !== null) opts.pin = pin;
       if (pout !== null) opts.pout = pout;
-      return [analysis('stepReg', { dep: y, covs: xs(methods[0]) }, opts)];
+      const forced = stepAt === 1 ? xs(methods[0]) : [];
+      const cand = splitPredictors(ctx, xs(methods[stepAt]).filter((v) => !forced.includes(v)));
+      return [analysis('stepReg', { dep: y, forced, covs: cand.covs, factors: cand.factors }, opts)];
     }
     if (kind !== 'ENTER') return fail(`不支援的迴歸方法：${kind}（支援 ENTER、STEPWISE、FORWARD、BACKWARD）`);
     const b1 = splitPredictors(ctx, xs(methods[0]));
@@ -363,9 +386,13 @@ const COMMANDS: [string, Handler][] = [
     const me = subs.find((s) => s.name === 'METHOD'), ms = subs.find((s) => s.name === 'MEASURE'), sv = subs.find((s) => s.name === 'SAVE');
     const opts: AnalysisOptions['opts'] = {};
     const m = me ? words(me.toks)[0] : 'BAVERAGE';
-    opts.method = { BAVERAGE: 'average', WARD: 'ward', SINGLE: 'single', COMPLETE: 'complete', CENTROID: 'centroid', MEDIAN: 'median' }[m] ?? fail(`不支援的集群方法：${m}`);
+    opts.method = { BAVERAGE: 'average', WAVERAGE: 'within', WARD: 'ward', SINGLE: 'single', COMPLETE: 'complete', CENTROID: 'centroid', MEDIAN: 'median' }[m] ?? fail(`不支援的集群方法：${m}`);
     const d = ms ? words(ms.toks)[0] : 'SEUCLID';
-    opts.measure = { SEUCLID: 'seuclid', EUCLID: 'euclid', BLOCK: 'block', CHEBYCHEV: 'chebychev' }[d] ?? fail(`不支援的距離量數：${d}`);
+    opts.measure = { SEUCLID: 'seuclid', EUCLID: 'euclid', BLOCK: 'block', CHEBYCHEV: 'chebychev', MINKOWSKI: 'minkowski', CORRELATION: 'pearson', COSINE: 'cosine' }[d] ?? fail(`不支援的距離量數：${d}`);
+    if (d === 'MINKOWSKI' && ms) opts.power = paren(ms.toks, 'MINKOWSKI') ?? 3;
+    const pr = subs.find((s) => s.name === 'PRINT');
+    if (pr) Object.assign(opts, { schedule: has(pr.toks, 'SCHEDULE'), membership: has(pr.toks, 'CLUSTER') });
+    if (pr && has(pr.toks, 'CLUSTER')) opts.k = paren(pr.toks, 'CLUSTER') ?? 3;
     const k = sv ? paren(sv.toks, 'CLUSTER') : null;
     if (k !== null) {
       opts.k = k;
@@ -377,7 +404,23 @@ const COMMANDS: [string, Handler][] = [
     const g = subs.find((s) => s.name === 'GROUPS'), v = subs.find((s) => s.name === 'VARIABLES');
     if (!g || !v) return fail('DISCRIMINANT 需要 /GROUPS 與 /VARIABLES 子指令');
     const pri = subs.find((s) => s.name === 'PRIORS');
-    return [analysis('discrim', { group: ctx.list(g.toks)[0].slice(0, 1), vars: ctx.all(v.toks) }, { prior: pri && has(pri.toks, 'SIZE') ? 'size' : 'equal' })];
+    const me = subs.find((s) => s.name === 'METHOD'), st = subs.find((s) => s.name === 'STATISTICS');
+    const opts: AnalysisOptions['opts'] = { prior: pri && has(pri.toks, 'SIZE') ? 'size' : 'equal' };
+    if (me) {
+      const w = words(me.toks)[0];
+      if (w === 'WILKS') opts.method = 'stepwise';
+      else if (w !== 'DIRECT') fail(`不支援的區別分析方法：${w}（支援 DIRECT 與 WILKS）`);
+    }
+    for (const key of ['FIN', 'FOUT'] as const) {
+      const s2 = subs.find((s) => s.name === key);
+      if (s2?.toks[0]?.k === 'num') opts[key.toLowerCase()] = Number(s2.toks[0].v);
+    }
+    if (st) {
+      const all = has(st.toks, 'ALL');
+      Object.assign(opts, { means: all || has(st.toks, 'MEAN', 'STDDEV'), univ: all || has(st.toks, 'UNIVF'), boxM: all || has(st.toks, 'BOXM'), fisher: all || has(st.toks, 'COEFF'), unstd: all || has(st.toks, 'RAW'), loo: all || has(st.toks, 'CROSSVALID'), classify: all || has(st.toks, 'TABLE', 'CROSSVALID') });
+    }
+    if (subs.some((s) => s.name === 'PLOT' && has(s.toks, 'COMBINED', 'SEPARATE', 'ALL'))) opts.plot = true;
+    return [analysis('discrim', { group: ctx.list(g.toks)[0].slice(0, 1), vars: ctx.all(v.toks) }, opts)];
   }],
   ['NPAR TESTS', (subs, ctx) => {
     const out: Action[] = [];
@@ -394,7 +437,7 @@ const COMMANDS: [string, Handler][] = [
         const [a, i] = ctx.list(s.toks, ['WITH']);
         const b = ctx.list(s.toks.slice(i + 1))[0];
         out.push(analysis('ttestPS', { pairs: a.map((x, j) => ({ i1: x, i2: b[j] ?? null })) }, { students: false, wilcoxon: true }));
-      } else if (!['MISSING', 'STATISTICS', 'METHOD'].includes(s.name)) fail(`NPAR TESTS 不支援 /${s.name}（支援 CHISQUARE、K-W、M-W、WILCOXON、FRIEDMAN）`);
+      } else if (!['MISSING', 'STATISTICS', 'METHOD', 'EXPECTED'].includes(s.name)) fail(`NPAR TESTS 不支援 /${s.name}（支援 CHISQUARE、K-W、M-W、WILCOXON、FRIEDMAN）`);
     }
     return out.length ? out : fail('NPAR TESTS 需要指定檢定的子指令');
   }],
@@ -405,16 +448,37 @@ const COMMANDS: [string, Handler][] = [
     if (time.length !== 1 || !st) return fail('KM 需要寫成「KM 時間 [BY 因子] /STATUS=狀態(1)」');
     const te = subs.find((s) => s.name === 'TEST');
     const tests = te ? [has(te.toks, 'LOGRANK') && 'logrank', has(te.toks, 'BRESLOW') && 'breslow', has(te.toks, 'TARONE') && 'tarone'].filter((x): x is string => !!x) : ['logrank'];
-    return [analysis('survKM', { time, status: ctx.list(st.toks)[0].slice(0, 1), group }, { event: st.toks.find((t) => t.k === 'num') ? Number(st.toks.find((t) => t.k === 'num')!.v) : 1, tests, table: subs.some((s) => s.name === 'PRINT' && has(s.toks, 'TABLE')) })];
+    const sr = subs.find((s) => s.name === 'STRATA'), cmp = subs.find((s) => s.name === 'COMPARE');
+    return [analysis('survKM', { time, status: ctx.list(st.toks)[0].slice(0, 1), group, strata: sr ? ctx.list(sr.toks)[0].slice(0, 1) : [] }, { pairwise: !!cmp && has(cmp.toks, 'PAIRWISE'), event: st.toks.find((t) => t.k === 'num') ? Number(st.toks.find((t) => t.k === 'num')!.v) : 1, tests, table: subs.some((s) => s.name === 'PRINT' && has(s.toks, 'TABLE')) })];
   }],
-  ['COXREG', (subs, ctx) => {
+  ['COXREG', (subs, ctx, notes) => {
     const time = ctx.list(subs[0].toks)[0];
     const st = subs.find((s) => s.name === 'STATUS'), m = subs.find((s) => s.name === 'METHOD');
     if (time.length !== 1 || !st || !m) return fail('COXREG 需要寫成「COXREG 時間 /STATUS=狀態(1) /METHOD=ENTER 共變數」');
-    const p = splitPredictors(ctx, ctx.all(m.toks.slice(1), '共變數'));
-    return [analysis('survCox', { time, status: ctx.list(st.toks)[0].slice(0, 1), covs: p.covs, factors: p.factors }, { event: st.toks.find((t) => t.k === 'num') ? Number(st.toks.find((t) => t.k === 'num')!.v) : 1 })];
+    const kind = up(m.toks[0]);
+    const method = kind === 'ENTER' ? 'enter' : kind === 'FSTEP' ? 'forward' : kind === 'BSTEP' ? 'backward' : fail(`不支援的 Cox 迴歸方法：${kind}（支援 ENTER、FSTEP、BSTEP）`);
+    // 方法後面可能有 (LR)、(COND)、(WALD)：一律以概似比檢定決定移除
+    let mt = m.toks.slice(1);
+    if (isSym(mt[0], '(')) {
+      const close = mt.findIndex((t) => isSym(t, ')'));
+      if (up(mt[1]) !== 'LR') notes.push('逐步法的移除檢定一律採概似比 (LR)');
+      mt = mt.slice(close + 1);
+    }
+    const names = ctx.all(mt, '共變數');
+    // /CATEGORICAL 指定的變數當作類別共變數；未指定時依測量尺度判斷
+    const cat = subs.find((s) => s.name === 'CATEGORICAL');
+    const catVars = cat ? ctx.list(cat.toks)[0] : null;
+    const p = catVars ? { covs: names.filter((n) => !catVars.includes(n)), factors: names.filter((n) => catVars.includes(n)) } : splitPredictors(ctx, names);
+    const cons = subs.filter((s) => s.name.startsWith('CONTRAST'));
+    const sr = subs.find((s) => s.name === 'STRATA'), crit = subs.find((s) => s.name === 'CRITERIA');
+    const opts: AnalysisOptions['opts'] = { event: st.toks.find((t) => t.k === 'num') ? Number(st.toks.find((t) => t.k === 'num')!.v) : 1, method, ref: cons.some((c) => c.toks.some((t) => t.k === 'num' && Number(t.v) === 1)) ? 'first' : 'last' };
+    const pin = crit ? paren(crit.toks, 'PIN') : null, pout = crit ? paren(crit.toks, 'POUT') : null;
+    if (pin !== null) opts.pin = pin;
+    if (pout !== null) opts.pout = pout;
+    if (subs.some((s) => s.name === 'PLOT' && has(s.toks, 'SURVIVAL'))) opts.plot = true;
+    return [analysis('survCox', { time, status: ctx.list(st.toks)[0].slice(0, 1), covs: p.covs, factors: p.factors, strata: sr ? ctx.list(sr.toks)[0].slice(0, 1) : [], tvars: [] }, opts)];
   }],
-  ['MIXED', (subs, ctx) => {
+  ['MIXED', (subs, ctx, notes) => {
     const [dep, i1] = ctx.list(subs[0].toks, ['BY', 'WITH']);
     let rest = subs[0].toks.slice(i1);
     let factors: string[] = [], covs: string[] = [];
@@ -424,13 +488,43 @@ const COMMANDS: [string, Handler][] = [
       rest = rest.slice(1 + n);
     }
     if (up(rest[0]) === 'WITH') covs = ctx.list(rest.slice(1))[0];
-    const rnd = subs.find((s) => s.name === 'RANDOM');
-    const si = rnd ? rnd.toks.findIndex((t) => up(t) === 'SUBJECT') : -1;
-    if (dep.length !== 1 || !rnd || si < 0) return fail('MIXED 需要寫成「MIXED 依變數 [BY 因子] [WITH 共變數] /RANDOM=INTERCEPT | SUBJECT(集群變數)」');
-    const cluster = [ctx.one(rnd.toks[si + 2]?.v ?? '')];
-    const slopes = ctx.list(rnd.toks.filter((t) => up(t) !== 'INTERCEPT'), ['|', 'SUBJECT', 'COVTYPE'])[0].filter((v) => covs.includes(v));
+    const rnds = subs.filter((s) => s.name === 'RANDOM');
+    const rpt = subs.find((s) => s.name === 'REPEATED');
+    const subjectOf = (s: Sub) => {
+      const i = s.toks.findIndex((t) => up(t) === 'SUBJECT');
+      return i >= 0 ? ctx.one(s.toks[i + 2]?.v ?? '') : null;
+    };
     const me = subs.find((s) => s.name === 'METHOD');
-    return [analysis('mixed', { dep, cluster, covs: covs.filter((v) => !slopes.includes(v)), factors: factors.filter((f) => f !== cluster[0]), slopes }, { reml: !(me && has(me.toks, 'ML')) })];
+    const fx = subs.find((s) => s.name === 'FIXED');
+    // /FIXED 裡有 a*b 的交互作用項：因子之間 → 「因子之間的所有交互作用」；牽涉共變數 → 「所有二因子交互作用」
+    let inter = 'none';
+    if (fx) {
+      const stars = fx.toks.map((t) => t.v).join(' ').match(/[^\s|]+(\s*\*\s*[^\s|]+)+/g) ?? [];
+      const parts = stars.flatMap((x) => x.split('*').map((y) => y.trim()));
+      if (parts.length) inter = parts.every((n) => factors.some((f) => f.toUpperCase() === n.toUpperCase())) ? 'factors' : 'all2';
+    }
+    const base: AnalysisOptions['opts'] = { reml: !(me && has(me.toks, 'ML')), inter };
+    if (dep.length !== 1) return fail('MIXED 需要一個依變數');
+    if (rpt) {
+      const subj = subjectOf(rpt);
+      const time = ctx.list(rpt.toks, ['|', 'SUBJECT', 'COVTYPE'])[0];
+      if (!subj || time.length !== 1) return fail('/REPEATED 需要寫成「/REPEATED=時間變數 | SUBJECT(受試者) COVTYPE(AR1)」');
+      const ct = (() => {
+        const i = rpt.toks.findIndex((t) => up(t) === 'COVTYPE');
+        return i >= 0 ? up(rpt.toks[i + 2]) : 'DIAG';
+      })();
+      const covtype = { CS: 'cs', AR1: 'ar1', UN: 'un' }[ct] ?? fail(`不支援的共變數結構：${ct}（支援 CS、AR1、UN）`);
+      if (rnds.length) notes.push('同時指定 /REPEATED 與 /RANDOM 時，只採用 /REPEATED 的共變數結構');
+      return [analysis('mixed', { dep, cluster: [subj], covs, factors: factors.filter((f) => f !== subj), slopes: [], repeated: time }, { ...base, covtype })];
+    }
+    const rnd = rnds[0];
+    const c1 = rnd ? subjectOf(rnd) : null;
+    if (!rnd || !c1) return fail('MIXED 需要寫成「MIXED 依變數 [BY 因子] [WITH 共變數] /RANDOM=INTERCEPT | SUBJECT(集群變數)」或加上 /REPEATED');
+    const cluster = [c1];
+    const slopes = ctx.list(rnd.toks.filter((t) => up(t) !== 'INTERCEPT'), ['|', 'SUBJECT', 'COVTYPE'])[0].filter((v) => covs.includes(v));
+    const c2 = rnds[1] ? subjectOf(rnds[1]) : null;
+    if (rnds.length > 2) notes.push('最多支援兩個 /RANDOM 子指令');
+    return [analysis('mixed', { dep, cluster, covs: covs.filter((v) => !slopes.includes(v)), factors: factors.filter((f) => f !== cluster[0] && f !== c2), slopes, cluster2: c2 && c2 !== c1 ? [c2] : [] }, base)];
   }],
   ['GRAPH', (subs, ctx) => {
     const out: Action[] = [];
@@ -514,7 +608,7 @@ const COMMANDS: [string, Handler][] = [
   ['USE ALL', () => [{ t: 'filter', expr: null }]],
   ['SELECT IF', (_s, ctx, notes, raw) => {
     notes.push('SELECT IF 以「篩選觀察值」實作：未選取的觀察值仍保留在資料中，只是不納入分析');
-    return [{ t: 'filter', expr: translateExpr(raw, ctx) }];
+    return [{ t: 'filter', expr: translateExpr(raw, ctx), and: true }];
   }],
   ['COMPUTE', (_s, ctx, _n, raw) => {
     const m = raw.match(/^\s*([^\s=]+)\s*=\s*([\s\S]+)$/);
@@ -572,6 +666,58 @@ const COMMANDS: [string, Handler][] = [
     } else if (i < toks.length) fail(`無法解讀「${toks[i].v}」`);
     return [{ t: 'recode', sources, rules, into }];
   }],
+  ['TEMPORARY', () => [{ t: 'temporary' }]],
+  ['BREAK', () => [{ t: 'break' }]],
+  ['AGGREGATE', (subs, ctx, notes) => {
+    const out = subs.find((s) => s.name === 'OUTFILE');
+    if (out && !out.toks.some((t) => t.v === '*')) notes.push('聚合結果一律放回目前的資料（OUTFILE=*）；要另存成檔案，請在聚合後用「檔案」選單匯出');
+    const mode = out && has(out.toks, 'ADDVARIABLES') ? 'add' : 'replace';
+    const br = subs.find((s) => s.name === 'BREAK');
+    const by = br ? ctx.all(br.toks, '分組變數') : [];
+    const FN: Record<string, string> = { MEAN: 'mean', SUM: 'sum', SD: 'sd', MEDIAN: 'median', MIN: 'min', MAX: 'max', N: 'n', NU: 'n', NMISS: 'nmiss', NUMISS: 'nmiss', FIRST: 'first', LAST: 'last' };
+    const aggs: { src: string; fn: string; name: string }[] = [];
+    let count: string | null = null;
+    for (const s of subs.slice(1)) {
+      if (['OUTFILE', 'BREAK', 'PRESORTED', 'MISSING', 'DOCUMENT'].includes(s.name)) continue;
+      // 目標變數 [目標變數…] = 函數(來源變數 [來源變數…])
+      const eq = s.toks.findIndex((t) => t.k === 'word' && FN[t.v.toUpperCase()] !== undefined && (isSym(s.toks[s.toks.indexOf(t) + 1], '(') || s.toks.indexOf(t) === s.toks.length - 1));
+      const targets = [s.orig ?? s.name, ...s.toks.slice(0, Math.max(eq, 0)).filter((t) => t.k === 'word').map((t) => t.v)];
+      const fnTok = s.toks[eq];
+      if (eq < 0 || !fnTok) fail(`無法解讀聚合變數「${s.orig ?? s.name}」（寫法：新變數 = MEAN(變數)；支援 ${Object.keys(FN).join('、')}）`);
+      const fn = FN[fnTok.v.toUpperCase()];
+      if (!isSym(s.toks[eq + 1], '(')) {
+        if (fn !== 'n') fail(`${fnTok.v} 需要指定來源變數`);
+        count = targets[0];
+        continue;
+      }
+      const close = s.toks.findIndex((t, j) => j > eq && isSym(t, ')'));
+      const srcs = ctx.all(s.toks.slice(eq + 2, close), '來源變數');
+      if (srcs.length !== targets.length) fail(`聚合變數「${targets.join(' ')}」的個數必須與來源變數相同`);
+      srcs.forEach((src, i) => aggs.push({ src, fn, name: targets[i] }));
+    }
+    if (!aggs.length && !count) fail('AGGREGATE 需要至少一個聚合變數，例如「/平均 = MEAN(期末考)」');
+    return [{ t: 'aggregate', by, aggs, count, mode }];
+  }],
+  ['VARSTOCASES', (subs, ctx) => {
+    const makes = subs.filter((s) => s.name === 'MAKE');
+    if (!makes.length) return fail('VARSTOCASES 需要 /MAKE 子指令，例如「/MAKE 分數 FROM 前測 後測 追蹤」');
+    const stacks = makes.map((m) => {
+      const i = m.toks.findIndex((t) => up(t) === 'FROM');
+      if (i !== 1) fail('/MAKE 需要寫成「/MAKE 新變數 FROM 變數清單」');
+      return { name: m.toks[0].v, vars: ctx.all(m.toks.slice(2), '要堆疊的變數') };
+    });
+    const ix = subs.find((s) => s.name === 'INDEX'), kp = subs.find((s) => s.name === 'KEEP'), nl = subs.find((s) => s.name === 'NULL');
+    return [{ t: 'tolong', stacks, indexName: ix?.toks[0]?.v ?? 'Index1', keep: kp ? ctx.all(kp.toks) : null, dropMissing: !(nl && has(nl.toks, 'KEEP')) }];
+  }],
+  ['CASESTOVARS', (subs, ctx) => {
+    const id = subs.find((s) => s.name === 'ID'), ix = subs.find((s) => s.name === 'INDEX'), dr = subs.find((s) => s.name === 'DROP');
+    if (!id || !ix) return fail('CASESTOVARS 需要 /ID 與 /INDEX 子指令');
+    return [{ t: 'towide', id: ctx.all(id.toks, '識別變數'), index: ctx.all(ix.toks, '索引變數')[0], drop: dr ? ctx.all(dr.toks) : [] }];
+  }],
+  ['FLIP', (subs, ctx) => {
+    const v = subs.find((s) => s.name === 'VARIABLES') ?? subs[0], nn = subs.find((s) => s.name === 'NEWNAMES');
+    return [{ t: 'transpose', vars: v.toks.length ? ctx.all(v.toks) : ctx.vars.filter((x) => x.numeric).map((x) => x.name), names: nn ? ctx.all(nn.toks)[0] : null }];
+  }],
   ['TITLE', (subs) => [{ t: 'text', text: subs[0].toks.map((t) => t.v).join(' ') }]],
   ['SUBTITLE', (subs) => [{ t: 'text', text: subs[0].toks.map((t) => t.v).join(' ') }]],
   ['EXECUTE', () => [{ t: 'noop' }]],
@@ -589,55 +735,133 @@ const SORTED = [...COMMANDS].sort((a, b) => b[0].length - a[0].length);
 /** 以原始文字處理（不先切成 token）的指令 */
 const RAW = new Set(['COMPUTE', 'SELECT IF', 'IF']);
 
-export const SUPPORTED_COMMANDS = COMMANDS.map((c) => c[0]).filter((c) => !['EXECUTE', 'DATASET', 'OUTPUT', 'SET', 'VARIABLE LABELS', 'VALUE LABELS', 'MISSING VALUES', 'GET', 'SAVE'].includes(c));
+export const SUPPORTED_COMMANDS = [...COMMANDS.map((c) => c[0]), 'DO IF', 'LOOP', 'DO REPEAT', 'DEFINE'].filter((c) => !['BREAK', 'EXECUTE', 'DATASET', 'OUTPUT', 'SET', 'VARIABLE LABELS', 'VALUE LABELS', 'MISSING VALUES', 'GET', 'SAVE'].includes(c));
 
-/** 把語法切成一個個指令：以行尾的句點或空白行結束；* 開頭的是註解 */
-export function splitCommands(src: string): { line: number; text: string }[] {
-  const out: { line: number; text: string }[] = [];
-  let cur: string[] = [];
-  let start = 0;
-  const flush = () => {
-    const text = cur.join('\n').trim().replace(/\.$/, '').trim();
-    if (text && !/^(\*|COMMENT\b)/i.test(text)) out.push({ line: start, text: text.replace(/\/\*[\s\S]*?\*\//g, ' ') });
-    cur = [];
-  };
-  src.split(/\r?\n/).forEach((ln, i) => {
-    if (!ln.trim()) return flush();
-    if (!cur.length) start = i + 1;
-    cur.push(ln);
-    if (/\.\s*$/.test(ln)) flush();
-  });
-  flush();
-  return out;
+export { splitCommands };
+
+const TRANSFORM = new Set<Action['t']>(['compute', 'doif', 'loop', 'break']);
+
+function parseOne(line: number, text: string, ctx: Ctx): ParsedCommand {
+  const flat = text.replace(/\s+/g, ' ');
+  const head = flat.slice(0, 40);
+  const notes: string[] = [];
+  const upper = flat.toUpperCase();
+  // SPSS 允許指令名稱縮寫成前幾個字母（至少 3 個）；這裡只接受完整名稱與常見縮寫
+  const alias: Record<string, string> = { FREQ: 'FREQUENCIES', DESC: 'DESCRIPTIVES', CORR: 'CORRELATIONS', CROSSTAB: 'CROSSTABS', 'T-TEST': 'T-TEST', TTEST: 'T-TEST', REG: 'REGRESSION', EXEC: 'EXECUTE', 'SORT CASE': 'SORT CASES', NPAR: 'NPAR TESTS', 'NPTESTS': 'NPAR TESTS', 'NONPAR': 'NONPAR CORR', TEMP: 'TEMPORARY' };
+  let name = SORTED.find(([n]) => upper === n || upper.startsWith(n + ' ') || upper.startsWith(n + '/') || upper.startsWith(n + '='))?.[0];
+  let rest = name ? flat.slice(name.length) : '';
+  if (!name) {
+    const w = upper.match(/^[^\s/=(]+(?: CASE)?/)?.[0] ?? '';
+    if (alias[w]) {
+      name = alias[w];
+      rest = flat.slice(w.length);
+    }
+  }
+  if (!name) return { line, head, actions: [], notes, error: `不支援的指令「${upper.split(/[\s/=]/)[0]}」` };
+  try {
+    const handler = COMMANDS.find((c) => c[0] === name)![1];
+    const raw = text.slice(text.toUpperCase().indexOf(name.split(' ').pop()!) + name.split(' ').pop()!.length);
+    const actions = handler(RAW.has(name) ? [] : subcommands(tokenize(rest)), ctx, notes, raw.trim());
+    return { line, head, actions, notes };
+  } catch (e) {
+    if (e instanceof SyntaxError2) return { line, head, actions: [], notes, error: e.message };
+    throw e;
+  }
+}
+
+/** 去掉條件式最外層的一對括號（整個式子被同一對括號包住時） */
+function condOf(src: string, ctx: Ctx): string {
+  const t = src.trim();
+  if (!t) fail('缺少條件式');
+  return translateExpr(t, ctx);
+}
+
+/** 解析一個單元：一般指令，或 DO IF … END IF、LOOP … END LOOP 整個結構。回傳解析結果與下一個指令的位置 */
+function parseUnit(cmds: RawCommand[], i: number, ctx: Ctx): { pc: ParsedCommand; next: number } {
+  const c = cmds[i];
+  const flat = c.text.replace(/\s+/g, ' ').trim();
+  const head = flat.slice(0, 40);
+  if (c.error) return { pc: { line: c.line, head, actions: [], notes: [], error: c.error }, next: i + 1 };
+  const isDoIf = /^DO IF\b/i.test(flat), isLoop = /^LOOP\b/i.test(flat);
+  if (!isDoIf && !isLoop) {
+    if (/^(END IF|ELSE IF|ELSE|END LOOP|END REPEAT)\b/i.test(flat)) return { pc: { line: c.line, head, actions: [], notes: [], error: `「${flat.split(' ').slice(0, 2).join(' ')}」前面沒有對應的 ${/LOOP/i.test(flat) ? 'LOOP' : /REPEAT/i.test(flat) ? 'DO REPEAT' : 'DO IF'}` }, next: i + 1 };
+    return { pc: parseOne(c.line, c.text, ctx), next: i + 1 };
+  }
+  const notes: string[] = [];
+  const closer = isDoIf ? /^END IF\b/i : /^END LOOP\b/i;
+  // 先找出結構的結尾，發生錯誤時才能整個略過
+  let depth = 0, end = -1;
+  for (let j = i; j < cmds.length; j++) {
+    const t = cmds[j].text.replace(/\s+/g, ' ').trim();
+    if (/^(DO IF|LOOP)\b/i.test(t)) depth++;
+    else if (/^(END IF|END LOOP)\b/i.test(t) && --depth === 0) {
+      end = j;
+      break;
+    }
+  }
+  const bad = (msg: string, line = c.line) => ({ pc: { line, head, actions: [], notes, error: msg }, next: end < 0 ? cmds.length : end + 1 });
+  if (end < 0 || !closer.test(cmds[end].text.replace(/\s+/g, ' ').trim())) return bad(isDoIf ? 'DO IF 缺少對應的 END IF' : 'LOOP 缺少對應的 END LOOP');
+  try {
+    const body = (from: number, to: number): Action[] => {
+      const out: Action[] = [];
+      for (let j = from; j < to; ) {
+        const u = parseUnit(cmds, j, ctx);
+        if (u.pc.error) throw new SyntaxError2(`第 ${u.pc.line} 行「${u.pc.head}」：${u.pc.error}`);
+        for (const a of u.pc.actions) {
+          if (!TRANSFORM.has(a.t)) throw new SyntaxError2(`第 ${u.pc.line} 行「${u.pc.head}」：DO IF 與 LOOP 裡只支援 COMPUTE、IF、DO IF、LOOP 與 BREAK`);
+          out.push(a);
+        }
+        notes.push(...u.pc.notes);
+        j = u.next;
+      }
+      return out;
+    };
+    if (isDoIf) {
+      // 找出同一層的 ELSE IF／ELSE
+      const marks: { at: number; cond: string | null }[] = [{ at: i, cond: condOf(flat.replace(/^DO IF\s*/i, ''), ctx) }];
+      let d = 0;
+      for (let j = i + 1; j < end; j++) {
+        const t = cmds[j].text.replace(/\s+/g, ' ').trim();
+        if (/^(DO IF|LOOP)\b/i.test(t)) d++;
+        else if (/^(END IF|END LOOP)\b/i.test(t)) d--;
+        else if (d === 0 && /^ELSE IF\b/i.test(t)) marks.push({ at: j, cond: condOf(t.replace(/^ELSE IF\s*/i, ''), ctx) });
+        else if (d === 0 && /^ELSE$/i.test(t)) marks.push({ at: j, cond: null });
+      }
+      const branches = marks.map((m, k) => ({ cond: m.cond, body: body(m.at + 1, k + 1 < marks.length ? marks[k + 1].at : end) }));
+      return { pc: { line: c.line, head, actions: [{ t: 'doif', branches }], notes }, next: end + 1 };
+    }
+    const spec = flat.replace(/^LOOP\s*/i, '');
+    const action: Extract<Action, { t: 'loop' }> = { t: 'loop', body: [] };
+    let rest = spec;
+    const im = spec.match(/^([^\s=]+)\s*=\s*(-?[\d.]+)\s+TO\s+([\s\S]+?)(?:\s+BY\s+(-?[\d.]+))?(\s+IF\b[\s\S]*)?$/i);
+    if (im) {
+      const by = im[4] ? Number(im[4]) : 1;
+      if (!by) fail('LOOP 的 BY 不可以是 0');
+      action.index = { name: im[1], from: Number(im[2]), to: translateExpr(im[3], ctx), by };
+      if (!im[1].startsWith('#')) notes.push(`迴圈變數「${im[1]}」只在迴圈內使用，不會存成資料中的變數`);
+      rest = (im[5] ?? '').trim();
+    }
+    if (/^IF\b/i.test(rest)) action.whileCond = condOf(rest.replace(/^IF\s*/i, ''), ctx);
+    else if (rest) fail('LOOP 需要寫成「LOOP #i = 1 TO 10 [BY 1] [IF (條件)]」');
+    const tail = cmds[end].text.replace(/\s+/g, ' ').trim().replace(/^END LOOP\s*/i, '');
+    if (/^IF\b/i.test(tail)) action.untilCond = condOf(tail.replace(/^IF\s*/i, ''), ctx);
+    if (!action.index && !action.whileCond && !action.untilCond) notes.push('沒有指定次數或結束條件的迴圈最多執行 40 次（SPSS 的 MXLOOPS 預設值）');
+    action.body = body(i + 1, end);
+    return { pc: { line: c.line, head, actions: [action], notes }, next: end + 1 };
+  } catch (e) {
+    if (e instanceof SyntaxError2) return bad(e.message);
+    throw e;
+  }
 }
 
 export function parseSyntax(src: string, vars: VarInfo[]): ParsedCommand[] {
   const ctx = new Ctx(vars);
-  return splitCommands(src).map(({ line, text }) => {
-    const flat = text.replace(/\s+/g, ' ');
-    const head = flat.slice(0, 40);
-    const notes: string[] = [];
-    const upper = flat.toUpperCase();
-    // SPSS 允許指令名稱縮寫成前幾個字母（至少 3 個）；這裡只接受完整名稱與常見縮寫
-    const alias: Record<string, string> = { FREQ: 'FREQUENCIES', DESC: 'DESCRIPTIVES', CORR: 'CORRELATIONS', CROSSTAB: 'CROSSTABS', 'T-TEST': 'T-TEST', TTEST: 'T-TEST', REG: 'REGRESSION', EXEC: 'EXECUTE', 'SORT CASE': 'SORT CASES', NPAR: 'NPAR TESTS', 'NPTESTS': 'NPAR TESTS', 'NONPAR': 'NONPAR CORR' };
-    let name = SORTED.find(([n]) => upper === n || upper.startsWith(n + ' ') || upper.startsWith(n + '/') || upper.startsWith(n + '='))?.[0];
-    let rest = name ? flat.slice(name.length) : '';
-    if (!name) {
-      const w = upper.match(/^[^\s/=(]+(?: CASE)?/)?.[0] ?? '';
-      if (alias[w]) {
-        name = alias[w];
-        rest = flat.slice(w.length);
-      }
-    }
-    if (!name) return { line, head, actions: [], notes, error: `不支援的指令「${upper.split(/[\s/=]/)[0]}」` };
-    try {
-      const handler = COMMANDS.find((c) => c[0] === name)![1];
-      const raw = text.slice(text.toUpperCase().indexOf(name.split(' ').pop()!) + name.split(' ').pop()!.length);
-      const actions = handler(RAW.has(name) ? [] : subcommands(tokenize(rest)), ctx, notes, raw.trim());
-      return { line, head, actions, notes };
-    } catch (e) {
-      if (e instanceof SyntaxError2) return { line, head, actions: [], notes, error: e.message };
-      throw e;
-    }
-  });
+  const cmds = expandSyntax(src, vars.map((v) => v.name));
+  const out: ParsedCommand[] = [];
+  for (let i = 0; i < cmds.length; ) {
+    const u = parseUnit(cmds, i, ctx);
+    out.push(u.pc);
+    i = u.next;
+  }
+  return out;
 }

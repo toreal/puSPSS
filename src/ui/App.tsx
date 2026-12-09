@@ -122,6 +122,10 @@ function baseName(file: string) {
 export function App() {
   const store = useStore();
   const [dialog, setDialog] = useState<Dialog>(null);
+  // 分析對話框按「貼上語法」時，自動開啟語法視窗
+  useEffect(() => {
+    if (store.pendingSyntax !== null && dialog?.kind !== 'syntax') setDialog({ kind: 'syntax' });
+  });
   const [tab, setTab] = useState<'data' | 'vars'>('data');
   const [focusVar, setFocusVar] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
