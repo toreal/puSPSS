@@ -140,7 +140,10 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
   const groupStart: boolean[] = [];
   const lastShown: (string | null)[] = folded.map(() => null);
 
+  // 分割檔案「比較群組」的合併表格：換到下一組時，重新顯示被合併隱藏的重複文字（例如變數名稱）
+  const splitCols = t.columns.map((c, i) => (c.name.startsWith('pu_split') ? i : -1)).filter((i) => i >= 0);
   for (const row of t.rows) {
+    if (splitCols.some((i) => row[i]?.f && row[i].f! & 1)) folded.forEach((f, i) => { if (!f.base.startsWith('pu_split')) lastShown[i] = null; });
     let firstOfRow = true;
     for (const key of subKeys) {
       const cells = folded.map((f) => {

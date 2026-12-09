@@ -272,3 +272,16 @@ figcaption.editable:hover, figcaption.editable:focus-visible { background: var(-
 figcaption.editable.empty { color: var(--muted); font-style: italic; opacity: 0; }
 .rimage:hover figcaption.editable.empty, figcaption.editable.empty:focus-visible { opacity: 1; }
 .caption-edit { font: inherit; width: min(100%, 520px); padding: 2px 6px; margin-bottom: 4px; }
+
+/* SPSS 語法視窗 */
+.syntax-input { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; padding: 8px; resize: vertical; }
+.syntax-log { list-style: none; margin: 10px 0 0; padding: 0; max-height: 200px; overflow: auto; border: 1px solid var(--line, #d0d4da); border-radius: 4px; font-size: 13px; }
+.syntax-log li { display: flex; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line, #e3e6ea); align-items: baseline; }
+.syntax-log li:last-child { border-bottom: 0; }
+.syntax-log .where { flex: none; color: #666; width: 4.5em; }
+.syntax-log code { flex: none; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #444; }
+.syntax-log li.error { background: #fdecea; }
+.syntax-log li.error span:last-child { color: #a4261d; }
+.syntax-log li.note span:last-child { color: #555; }
+.syntax-help { margin-top: 10px; }
+.statusbar .retry { margin-left: 8px; padding: 1px 10px; }

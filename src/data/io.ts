@@ -221,11 +221,12 @@ export interface ProjectFile {
   settings: Settings;
   /** 分割檔案的分組變數 id（選填；舊版專案檔沒有） */
   split?: string[];
+  splitMode?: 'separate' | 'compare';
   /** 加權變數 id（選填） */
   weight?: string | null;
 }
 
-export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split?: string[]; weight?: string | null }, app: string): string {
+export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split?: string[]; splitMode?: 'separate' | 'compare'; weight?: string | null }, app: string): string {
   const file: ProjectFile = {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -236,6 +237,7 @@ export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: 
     blocks: p.blocks.map((b) => (b.kind === 'analysis' ? { kind: b.kind, id: b.id, defId: b.defId, options: b.options, result: b.result, status: 'idle', error: b.error, captions: b.captions } : b)),
     settings: p.settings,
     split: p.split ?? [],
+    splitMode: p.splitMode ?? 'separate',
     weight: p.weight ?? null,
   };
   return JSON.stringify(file);
@@ -251,7 +253,7 @@ function migrate(raw: Record<string, unknown>): ProjectFile {
   return raw as unknown as ProjectFile;
 }
 
-export function parseProject(text: string): { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split: string[]; weight: string | null } {
+export function parseProject(text: string): { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split: string[]; splitMode: 'separate' | 'compare'; weight: string | null } {
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(text);
@@ -266,6 +268,7 @@ export function parseProject(text: string): { ds: Dataset; filter: FilterState; 
     blocks: f.blocks ?? [],
     settings: { ...DEFAULT_SETTINGS, ...(f.settings ?? {}) },
     split: Array.isArray(f.split) ? f.split : [],
+    splitMode: f.splitMode === 'compare' ? 'compare' : 'separate',
     weight: typeof f.weight === 'string' ? f.weight : null,
   };
 }

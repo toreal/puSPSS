@@ -92,6 +92,8 @@ export interface AnalysisDef {
   rName?: string;
   /** 自訂的 R 語法（非 jmv 的分析） */
   syntax?: (o: AnalysisOptions) => string;
+  /** 接在 jmv 語法後面的補充語法（例如 jmv 沒有的事後比較） */
+  syntaxExtra?: (o: AnalysisOptions) => string;
   phase: 1 | 2;
   slots: SlotDef[];
   options: OptionDef[];

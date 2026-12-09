@@ -1,4 +1,4 @@
-import type { Role } from '../engine/types';
+import type { ChartSpec, Role } from '../engine/types';
 import type { AnalysisDef, AnalysisOptions, Built, OptionDef, SlotDef } from './types';
 
 const NUM: Pick<SlotDef, 'accepts' | 'numericOnly' | 'role'> = {
@@ -7,6 +7,8 @@ const NUM: Pick<SlotDef, 'accepts' | 'numericOnly' | 'role'> = {
   role: 'numeric',
 };
 const FAC: Pick<SlotDef, 'accepts' | 'role'> = { accepts: ['nominal', 'ordinal'], role: 'factor' };
+const ALL: SlotDef['accepts'] = ['nominal', 'ordinal', 'continuous'];
+const q = (name: string) => JSON.stringify(name);
 
 const b = (name: string, label: string, def: boolean, group: string, enabledIf?: string): OptionDef => ({
   name,
@@ -325,9 +327,43 @@ export const ANALYSES: AnalysisDef[] = [
       b('phSig', '顯著性 p 值', true, '事後比較', 'phMethod!=none'),
       b('phTest', '檢定統計量與自由度', false, '事後比較', 'phMethod!=none'),
       b('phFlag', '標示顯著的比較', false, '事後比較', 'phMethod!=none'),
+      {
+        name: 'phExtra',
+        type: 'multi',
+        label: '其他事後比較（假設變異數相等）',
+        default: [],
+        choices: [
+          { value: 'lsd', label: 'LSD（不校正）' },
+          { value: 'bonferroni', label: 'Bonferroni' },
+          { value: 'sidak', label: 'Sidak' },
+          { value: 'scheffe', label: 'Scheffé' },
+        ],
+        group: '事後比較',
+      },
     ],
+    build(o) {
+      const built = defaultBuild(this, o, {}, ['phExtra']);
+      const extra = (o.opts.phExtra as string[] | undefined) ?? [];
+      if (built.kind === 'jmv' && extra.length) built.req.extra = [{ fn: 'posthoc', args: { deps: vars(o, 'deps'), group: vars(o, 'group')[0], methods: extra } }];
+      return built;
+    },
+    syntaxExtra: (o) => {
+      const extra = (o.opts.phExtra as string[] | undefined) ?? [];
+      const g = vars(o, 'group')[0];
+      return vars(o, 'deps')
+        .flatMap((y) =>
+          extra.map((m) =>
+            m === 'lsd' || m === 'bonferroni'
+              ? `pairwise.t.test(data[[${q(y)}]], data[[${q(g)}]], p.adjust.method = "${m === 'lsd' ? 'none' : 'bonferroni'}")  # ${m === 'lsd' ? 'LSD' : 'Bonferroni'}`
+              : m === 'scheffe'
+                ? `local({ d <- data.frame(y = data[[${q(y)}]], g = factor(data[[${q(g)}]])); pairs(emmeans::emmeans(aov(y ~ g, d), "g"), adjust = "scheffe") })  # Scheffé`
+                : `local({ d <- data.frame(y = data[[${q(y)}]], g = factor(data[[${q(g)}]])); pairs(emmeans::emmeans(aov(y ~ g, d), "g"), adjust = "sidak") })  # Sidak`,
+          ),
+        )
+        .join('\n');
+    },
     explain:
-      '比較三組以上的平均數。F 檢定顯著（p < .05）只表示至少有一組不同，需再用事後比較找出哪幾組之間有差異。',
+      '比較三組以上的平均數。F 檢定顯著（p < .05）只表示至少有一組不同，需再用事後比較找出哪幾組之間有差異。LSD 不校正多重比較，最容易顯著；Bonferroni 與 Scheffé 較保守。',
   },
   {
     id: 'anova',
@@ -619,7 +655,7 @@ export const ANALYSES: AnalysisDef[] = [
       return { kind: 'jmv', req: { fn: 'linReg', args, roles } };
     },
     explain:
-      'R² 表示自變數能解釋依變數變異的比例。係數 B 表示自變數每增加一單位，依變數的預期變化量；標準化係數 β 可比較各自變數的相對重要性。VIF 大於 10 時表示有嚴重共線性。本系統不提供逐步選取法。',
+      'R² 表示自變數能解釋依變數變異的比例。係數 B 表示自變數每增加一單位，依變數的預期變化量；標準化係數 β 可比較各自變數的相對重要性。VIF 大於 10 時表示有嚴重共線性。逐步、向前、向後選取法請改用「迴歸 → 線性（逐步選取）」。',
   },
   {
     id: 'logRegBin',
@@ -1127,6 +1163,231 @@ export const ANALYSES: AnalysisDef[] = [
     explain: '分析多個類別變數之間的關聯。交互作用項顯著表示這兩個變數有關聯。',
   },
 
+
+  // ------------------------------------------- jmv 沒有的分析（runtime.R 自行實作）
+  {
+    id: 'stepReg',
+    menu: '相關與迴歸',
+    title: '線性迴歸（逐步選取）',
+    titleEn: 'Stepwise Regression',
+    fn: 'stepreg',
+    pkg: 'pu',
+    rName: 'stats::lm（逐步選取）',
+    phase: 2,
+    slots: [
+      { name: 'dep', label: '依變數', multiple: false, ...NUM },
+      { name: 'covs', label: '候選的自變數', multiple: true, ...NUM, min: 2, hint: '類別自變數請先重新編碼成 0／1 的虛擬變數。' },
+    ],
+    options: [
+      {
+        name: 'method',
+        type: 'choice',
+        label: '選取方法',
+        default: 'stepwise',
+        choices: [
+          { value: 'stepwise', label: '逐步法 Stepwise' },
+          { value: 'forward', label: '向前選取法 Forward' },
+          { value: 'backward', label: '向後消去法 Backward' },
+        ],
+        group: '選取方法',
+      },
+      { name: 'pin', type: 'number', label: '進入的 F 機率 (PIN)', default: 0.05, min: 0.001, max: 0.99, step: 0.01, group: '選取方法', enabledIf: 'method!=backward' },
+      { name: 'pout', type: 'number', label: '移除的 F 機率 (POUT)', default: 0.1, min: 0.001, max: 0.99, step: 0.01, group: '選取方法', enabledIf: 'method!=forward' },
+      b('excluded', '各步驟未納入的變數', true, '統計量'),
+      b('ci', '係數的信賴區間', false, '統計量'),
+      ciWidth('統計量'),
+      b('collin', '共線性診斷 VIF、允差', false, '統計量'),
+    ],
+    build(o) {
+      const built = defaultBuild(this, o);
+      if (built.kind !== 'jmv') return built;
+      const pin = Number(o.opts.pin ?? 0.05), pout = Number(o.opts.pout ?? 0.1);
+      if (vars(o, 'covs').includes(vars(o, 'dep')[0])) return { kind: 'incomplete', message: '依變數不能同時是自變數' };
+      if ((o.opts.method ?? 'stepwise') === 'stepwise' && pin > pout) return { kind: 'incomplete', message: '進入的機率 (PIN) 不可大於移除的機率 (POUT)' };
+      return built;
+    },
+    syntax: (o) => {
+      const m = String(o.opts.method ?? 'stepwise');
+      const y = vars(o, 'dep')[0];
+      const xs = vars(o, 'covs');
+      return [
+        `# SPSS 的逐步選取以 F 的機率為準（PIN = ${o.opts.pin ?? 0.05}、POUT = ${o.opts.pout ?? 0.1}）；`,
+        '# R 內建的 step() 以 AIC 為準，兩者選出的模型可能不同。以下用 add1／drop1 的 F 檢定逐步檢視：',
+        `d <- na.omit(data[, ${rValue([y, ...xs])}])`,
+        `full <- lm(${'`' + y + '`'} ~ ., data = d)`,
+        `null <- lm(${'`' + y + '`'} ~ 1, data = d)`,
+        m === 'backward' ? 'drop1(full, test = "F")   # 移除 p 值最大且 >= POUT 的變數，重複到沒有可移除的為止' : 'add1(null, scope = formula(full), test = "F")   # 加入 p 值最小且 <= PIN 的變數，重複到沒有可加入的為止',
+      ].join('\n');
+    },
+    explain:
+      '由程式依統計標準自動挑選自變數。逐步法每一步加入 p 值最小（且小於進入標準）的變數，再檢查已在模型中的變數是否該移除。「模型摘要」的每一列是一個步驟，R² 改變量表示該步驟新增的解釋力。逐步選取容易挑到偶然顯著的變數，結果宜以理論或另一批資料驗證。',
+  },
+  {
+    id: 'discrim',
+    menu: '分類',
+    title: '區別分析',
+    titleEn: 'Discriminant Analysis',
+    fn: 'discrim',
+    pkg: 'pu',
+    rName: 'MASS::lda（典型區別函數）',
+    phase: 2,
+    slots: [
+      { name: 'group', label: '分組變數', multiple: false, ...FAC },
+      { name: 'vars', label: '自變數（區別變數）', multiple: true, ...NUM },
+    ],
+    options: [
+      b('means', '各組的平均數與標準差', true, '統計量'),
+      b('univ', '各組平均數相等的檢定（單變量 ANOVA）', true, '統計量'),
+      b('structure', '結構矩陣', true, '統計量'),
+      b('unstd', '未標準化的函數係數', false, '統計量'),
+      b('classify', '分類結果', true, '分類'),
+      {
+        name: 'prior',
+        type: 'choice',
+        label: '事前機率',
+        default: 'equal',
+        choices: [
+          { value: 'equal', label: '所有組別相等' },
+          { value: 'size', label: '依各組的人數計算' },
+        ],
+        group: '分類',
+        enabledIf: 'classify',
+      },
+      b('plot', '區別函數分數圖', false, '圖表'),
+    ],
+    syntax: (o) =>
+      [
+        `d <- na.omit(data[, ${rValue([vars(o, 'group')[0], ...vars(o, 'vars')])}])`,
+        `fit <- MASS::lda(factor(${'`' + vars(o, 'group')[0] + '`'}) ~ ., data = d${(o.opts.prior ?? 'equal') === 'equal' ? ', prior = rep(1 / nlevels(factor(d[[1]])), nlevels(factor(d[[1]])))' : ''})`,
+        'fit$scaling                      # 未標準化的典型區別函數係數',
+        'table(d[[1]], predict(fit)$class) # 分類結果',
+      ].join('\n'),
+    explain:
+      '找出最能區分各組的變數線性組合（區別函數）。Wilks\' Λ 的卡方檢定顯著，表示區別函數能有效區分組別；標準化係數與結構矩陣的絕對值愈大，該變數對區分各組愈重要；「分類結果」是用區別函數把每個觀察值重新分組後的正確率。',
+  },
+  {
+    id: 'mixed',
+    menu: '變異數分析',
+    title: '線性混合模型',
+    titleEn: 'Linear Mixed Model',
+    fn: 'mixed',
+    pkg: 'pu',
+    rName: 'lmerTest::lmer',
+    phase: 2,
+    slots: [
+      { name: 'dep', label: '依變數', multiple: false, ...NUM },
+      { name: 'cluster', label: '集群（受試者／群組）變數', multiple: false, accepts: ALL, role: 'factor', hint: '例如學生編號（重複量數）或班級（多層次資料）；每一群有各自的隨機截距。' },
+      { name: 'covs', label: '共變數（連續的固定效果）', multiple: true, ...NUM, optional: true },
+      { name: 'factors', label: '因子（類別的固定效果）', multiple: true, ...FAC, optional: true },
+      { name: 'slopes', label: '隨機斜率（選填）', multiple: true, ...NUM, optional: true, hint: '放入的變數會同時當作共變數，並允許它的斜率隨集群而不同。' },
+    ],
+    options: [
+      b('reml', '以限制最大概似法 (REML) 估計', true, '估計'),
+      b('ci', '固定效果的信賴區間', false, '統計量'),
+      ciWidth('統計量'),
+      b('icc', '組內相關係數 ICC', true, '統計量'),
+    ],
+    build(o) {
+      const dep = vars(o, 'dep'), cluster = vars(o, 'cluster');
+      const slopes = vars(o, 'slopes');
+      const covs = [...new Set([...vars(o, 'covs'), ...slopes])];
+      const factors = vars(o, 'factors');
+      const bad = need(dep.length === 1, '請指定「依變數」') ?? need(cluster.length === 1, '請指定「集群（受試者／群組）變數」');
+      if (bad) return bad;
+      if ([...covs, ...factors].includes(cluster[0])) return { kind: 'incomplete', message: '集群變數不能同時是固定效果' };
+      const roles: Record<string, Role> = { [dep[0]]: 'numeric', [cluster[0]]: 'factor' };
+      covs.forEach((v) => (roles[v] = 'numeric'));
+      factors.forEach((v) => (roles[v] = 'factor'));
+      const args: Record<string, unknown> = { dep: dep[0], cluster: cluster[0], reml: o.opts.reml ?? true, ci: o.opts.ci ?? false, ciWidth: o.opts.ciWidth ?? 95, icc: o.opts.icc ?? true };
+      if (covs.length) args.covs = covs;
+      if (factors.length) args.factors = factors;
+      if (slopes.length) args.slopes = slopes;
+      return { kind: 'jmv', req: { fn: 'mixed', args, roles, pkg: 'pu' } };
+    },
+    syntax: (o) => {
+      const slopes = vars(o, 'slopes');
+      const fixed = [...new Set([...vars(o, 'covs'), ...slopes]), ...vars(o, 'factors')].map((v) => '`' + v + '`');
+      const cl = '`' + vars(o, 'cluster')[0] + '`';
+      return [
+        `m <- lmerTest::lmer(${'`' + vars(o, 'dep')[0] + '`'} ~ ${fixed.length ? fixed.join(' + ') : '1'} + (1${slopes.map((v) => ' + `' + v + '`').join('')} | ${cl}), data = data, REML = ${o.opts.reml === false ? 'FALSE' : 'TRUE'})`,
+        'summary(m); anova(m, type = 3)',
+      ].join('\n');
+    },
+    explain:
+      '資料有巢套結構（同一個人重複測量、學生巢套在班級）時，同一群的觀察值彼此不獨立，一般的迴歸會低估標準誤。混合模型為每一群加入隨機截距來處理這個問題。「固定效果」的解讀與迴歸相同；ICC 表示依變數的變異有多少比例來自群與群之間的差異。',
+  },
+  {
+    id: 'survKM',
+    menu: '存活分析',
+    title: 'Kaplan-Meier 存活分析',
+    titleEn: 'Kaplan-Meier',
+    fn: 'km',
+    pkg: 'pu',
+    rName: 'survival::survfit',
+    phase: 2,
+    slots: [
+      { name: 'time', label: '時間', multiple: false, ...NUM },
+      { name: 'status', label: '狀態（事件是否發生）', multiple: false, accepts: ALL, numericOnly: true, role: 'numeric', hint: '數值變數；在下方指定代表「事件發生」的數值，其餘視為設限。' },
+      { name: 'group', label: '因子（比較各組）', multiple: false, ...FAC, optional: true },
+    ],
+    options: [
+      { name: 'event', type: 'number', label: '代表事件發生的數值', default: 1, step: 1, group: '事件' },
+      {
+        name: 'tests',
+        type: 'multi',
+        label: '各組存活分配的比較',
+        default: ['logrank'],
+        choices: [
+          { value: 'logrank', label: 'Log Rank' },
+          { value: 'breslow', label: 'Breslow' },
+          { value: 'tarone', label: 'Tarone-Ware' },
+        ],
+        group: '比較因子',
+      },
+      b('table', '存活表', false, '統計量'),
+      b('plot', '存活函數圖', true, '圖表'),
+      b('ciPlot', '圖上顯示 95% 信賴區間', false, '圖表', 'plot'),
+      b('censorMarks', '標示設限的觀察值', true, '圖表', 'plot'),
+    ],
+    syntax: (o) => {
+      const g = vars(o, 'group')[0];
+      const surv = `survival::Surv(${'`' + vars(o, 'time')[0] + '`'}, ${'`' + vars(o, 'status')[0] + '`'} == ${Number(o.opts.event ?? 1)})`;
+      return [`fit <- survival::survfit(${surv} ~ ${g ? '`' + g + '`' : '1'}, data = data)`, 'summary(fit)$table; plot(fit)', ...(g ? [`survival::survdiff(${surv} ~ ${'`' + g + '`'}, data = data)   # Log Rank`] : [])].join('\n');
+    },
+    explain:
+      '估計「到某個時間點還沒發生事件」的機率。還沒發生事件就結束觀察的個案稱為設限，Kaplan-Meier 法能把這些個案在觀察期間提供的資訊納入計算。存活時間的中位數是累積存活機率降到 50% 的時間；Log Rank 檢定顯著表示各組的存活曲線不同。',
+  },
+  {
+    id: 'survCox',
+    menu: '存活分析',
+    title: 'Cox 迴歸',
+    titleEn: 'Cox Regression',
+    fn: 'cox',
+    pkg: 'pu',
+    rName: 'survival::coxph',
+    phase: 2,
+    slots: [
+      { name: 'time', label: '時間', multiple: false, ...NUM },
+      { name: 'status', label: '狀態（事件是否發生）', multiple: false, accepts: ALL, numericOnly: true, role: 'numeric' },
+      { name: 'covs', label: '共變數（連續）', multiple: true, ...NUM, optional: true },
+      { name: 'factors', label: '共變數（類別）', multiple: true, ...FAC, optional: true },
+    ],
+    options: [
+      { name: 'event', type: 'number', label: '代表事件發生的數值', default: 1, step: 1, group: '事件' },
+      b('ci', '風險比的信賴區間', true, '統計量'),
+      ciWidth('統計量'),
+    ],
+    build(o) {
+      const built = defaultBuild(this, o);
+      if (built.kind !== 'jmv') return built;
+      return need(vars(o, 'covs').length + vars(o, 'factors').length > 0, '請指定至少一個共變數') ?? built;
+    },
+    syntax: (o) =>
+      `m <- survival::coxph(survival::Surv(${'`' + vars(o, 'time')[0] + '`'}, ${'`' + vars(o, 'status')[0] + '`'} == ${Number(o.opts.event ?? 1)}) ~ ${[...vars(o, 'covs'), ...vars(o, 'factors').map((v) => `factor(\`${v}\`)`)].map((v) => (v.startsWith('factor(') ? v : '`' + v + '`')).join(' + ')}, data = data, ties = "breslow")\nsummary(m)`,
+    explain:
+      '分析哪些變數會影響事件發生的快慢。風險比 Exp(B) 大於 1 表示該變數每增加一單位，任一時間點發生事件的風險愈高；小於 1 表示風險愈低。類別變數的每個組別都與第一個組別（參照組）比較。',
+  },
+
   // ---------------------------------------------------------------- 集群分析
   {
     id: 'clusterKM',
@@ -1141,22 +1402,40 @@ export const ANALYSES: AnalysisDef[] = [
     options: [
       { name: 'k', type: 'number', label: '集群個數', default: 3, min: 2, max: 20, step: 1, group: '集群' },
       b('standardize', '先將變數標準化（Z 分數）', false, '集群'),
+      {
+        name: 'init',
+        type: 'choice',
+        label: '起始集群中心',
+        default: 'spss',
+        choices: [
+          { value: 'spss', label: 'SPSS 的作法（依資料順序選取）' },
+          { value: 'random', label: '多次隨機起始，取最佳解' },
+        ],
+        group: '集群',
+      },
+      { name: 'maxit', type: 'number', label: '最大迭代次數', default: 10, min: 1, max: 999, step: 1, group: '集群', enabledIf: 'init=spss' },
+      b('initial', '起始集群中心', false, '統計量', 'init=spss'),
+      b('history', '迭代歷程', false, '統計量', 'init=spss'),
       b('anova', 'ANOVA 摘要表', true, '統計量'),
       b('dist', '集群中心之間的距離', false, '統計量'),
       b('plot', '集群中心剖面圖', false, '圖表'),
     ],
     syntax: (o) => {
       const k = Number(o.opts.k ?? 3);
+      const spss = (o.opts.init ?? 'spss') === 'spss';
       return [
         `x <- na.omit(data[, ${rValue(vars(o, 'vars'))}, drop = FALSE])`,
         ...(o.opts.standardize === true ? ['x <- scale(x)'] : []),
+        ...(spss
+          ? ['# 起始中心依 SPSS QUICK CLUSTER 的作法選取（本系統 runtime.R 的 pu_kmeans_spss），', '# 再以 Lloyd 演算法迭代；R 沒有內建相同的起始法，以下以隨機起始示意：']
+          : []),
         'set.seed(20240101)',
         `km <- kmeans(x, centers = ${k}, nstart = 25, iter.max = 100)`,
         'km$centers; km$size',
       ].join('\n');
     },
     explain:
-      '把觀察值分成指定個數的集群，使同一集群內的觀察值彼此相似。「最後集群中心」是每一群在各變數上的平均數，用來描述各群的特徵。ANOVA 表只用來看哪些變數最能區分各群，不能當作假設檢定。可按「儲存集群成員」把分群結果存成新變數，再做交叉表或變異數分析。',
+      '把觀察值分成指定個數的集群，使同一集群內的觀察值彼此相似。「最後集群中心」是每一群在各變數上的平均數，用來描述各群的特徵。ANOVA 表只用來看哪些變數最能區分各群，不能當作假設檢定。可按「儲存集群成員」把分群結果存成新變數，再做交叉表或變異數分析。起始集群中心預設採 SPSS 的作法，分群結果會受資料排列順序影響。',
   },
   {
     id: 'clusterH',
@@ -1167,7 +1446,7 @@ export const ANALYSES: AnalysisDef[] = [
     pkg: 'pu',
     rName: 'stats::hclust',
     phase: 2,
-    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, hint: '以歐氏距離平方衡量觀察值之間的距離；觀察值上限 2,000 個。' }],
+    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, hint: '觀察值上限 5,000 個；各變數的單位差異很大時，請勾選「先將變數標準化」。' }],
     options: [
       {
         name: 'method',
@@ -1184,9 +1463,23 @@ export const ANALYSES: AnalysisDef[] = [
         ],
         group: '集群',
       },
+      {
+        name: 'measure',
+        type: 'choice',
+        label: '距離量數',
+        default: 'seuclid',
+        choices: [
+          { value: 'seuclid', label: '歐氏距離平方' },
+          { value: 'euclid', label: '歐氏距離' },
+          { value: 'block', label: '城市街區（Manhattan）距離' },
+          { value: 'chebychev', label: 'Chebychev 距離' },
+        ],
+        group: '集群',
+      },
       { name: 'k', type: 'number', label: '集群個數', default: 3, min: 2, max: 20, step: 1, group: '集群' },
       b('standardize', '先將變數標準化（Z 分數）', false, '集群'),
       b('schedule', '群數凝聚過程', true, '統計量'),
+      b('scheduleAll', '列出全部階段（最多 1,000 個）', false, '統計量', 'schedule'),
       b('means', '各集群的平均數', true, '統計量'),
       b('dendPlot', '樹狀圖', true, '圖表'),
     ],
@@ -1195,7 +1488,7 @@ export const ANALYSES: AnalysisDef[] = [
       return [
         `x <- na.omit(data[, ${rValue(vars(o, 'vars'))}, drop = FALSE])`,
         ...(o.opts.standardize === true ? ['x <- scale(x)'] : []),
-        `hc <- hclust(dist(x)^2, method = "${method}")`,
+        `hc <- hclust(${{ seuclid: 'dist(x)^2', euclid: 'dist(x)', block: 'dist(x, method = "manhattan")', chebychev: 'dist(x, method = "maximum")' }[String(o.opts.measure ?? 'seuclid')] ?? 'dist(x)^2'}, method = "${method}")`,
         'plot(hc, hang = -1)',
         `table(cutree(hc, k = ${Number(o.opts.k ?? 3)}))`,
       ].join('\n');
@@ -1206,14 +1499,109 @@ export const ANALYSES: AnalysisDef[] = [
 
   // -------------------------------------------------------------------- 圖表
   {
+    id: 'chartBuilder',
+    menu: '圖表',
+    title: '圖表建立器',
+    titleEn: 'Chart Builder',
+    fn: null,
+    phase: 2,
+    slots: [
+      { name: 'x', label: 'X 軸變數', multiple: false, accepts: ALL, role: 'auto', optional: true, hint: '長條圖、折線圖、圓餅圖放類別變數；散佈圖與直方圖放連續變數；盒鬚圖放分組變數（可不放）。' },
+      { name: 'y', label: 'Y 軸變數', multiple: false, ...NUM, optional: true, hint: '長條圖與折線圖：要計算平均數等統計量的變數（顯示次數時不用放）。' },
+      { name: 'group', label: '分組（圖例）', multiple: false, ...FAC, optional: true },
+      { name: 'panel', label: '面板（分成多個小圖）', multiple: false, ...FAC, optional: true },
+    ],
+    options: [
+      {
+        name: 'type',
+        type: 'choice',
+        label: '圖表類型',
+        default: 'barx',
+        choices: [
+          { value: 'barx', label: '長條圖' },
+          { value: 'line', label: '折線圖' },
+          { value: 'area', label: '面積圖' },
+          { value: 'pie', label: '圓餅圖' },
+          { value: 'scatter', label: '散佈圖' },
+          { value: 'hist', label: '直方圖' },
+          { value: 'box', label: '盒鬚圖' },
+        ],
+        group: '圖表類型',
+      },
+      {
+        name: 'stat',
+        type: 'choice',
+        label: '統計量（長條圖、折線圖、面積圖）',
+        default: 'count',
+        choices: [
+          { value: 'count', label: '次數' },
+          { value: 'percent', label: '百分比' },
+          { value: 'mean', label: 'Y 的平均數' },
+          { value: 'median', label: 'Y 的中位數' },
+          { value: 'sum', label: 'Y 的總和' },
+        ],
+        group: '選項',
+      },
+      {
+        name: 'position',
+        type: 'choice',
+        label: '有分組時長條的排列',
+        default: 'dodge',
+        choices: [
+          { value: 'dodge', label: '並排（集群長條圖）' },
+          { value: 'stack', label: '堆疊' },
+          { value: 'fill', label: '堆疊成 100%' },
+        ],
+        group: '選項',
+        enabledIf: 'type=barx',
+      },
+      {
+        name: 'error',
+        type: 'choice',
+        label: '平均數的誤差線',
+        default: 'none',
+        choices: [
+          { value: 'none', label: '不顯示' },
+          { value: 'ci', label: '95% 信賴區間' },
+          { value: 'se', label: '標準誤' },
+        ],
+        group: '選項',
+        enabledIf: 'stat=mean',
+      },
+      b('regline', '散佈圖加上迴歸線', false, '選項', 'type=scatter'),
+      b('density', '直方圖疊加密度曲線', false, '選項', 'type=hist'),
+    ],
+    build(o) {
+      const type = String(o.opts.type ?? 'barx') as ChartSpec['kind'];
+      const x = vars(o, 'x')[0], y = vars(o, 'y')[0], group = vars(o, 'group')[0], panel = vars(o, 'panel')[0];
+      const stat = String(o.opts.stat ?? 'count') as ChartSpec['stat'];
+      const needsY = stat !== 'count' && stat !== 'percent';
+      const base = { ...chartText(o), panel };
+      if (type === 'barx' || type === 'line' || type === 'area') {
+        const bad = need(!!x, '請指定「X 軸變數」（類別變數）') ?? need(!needsY || !!y, '請指定「Y 軸變數」，或把統計量改為次數或百分比');
+        return bad ?? { kind: 'chart', spec: { ...base, kind: type, x, y: needsY ? y : undefined, group, stat, position: o.opts.position as ChartSpec['position'], error: o.opts.error as ChartSpec['error'] } };
+      }
+      if (type === 'pie') return need(!!x, '請指定「X 軸變數」（類別變數）') ?? { kind: 'chart', spec: { ...base, kind: 'pie', x } };
+      if (type === 'scatter') {
+        return need(!!x && !!y, '散佈圖需要「X 軸變數」與「Y 軸變數」') ?? { kind: 'chart', spec: { ...base, kind: 'scatter', x, y, group, regline: o.opts.regline === true } };
+      }
+      if (type === 'hist') return need(!!x, '請指定「X 軸變數」（連續變數）') ?? { kind: 'chart', spec: { ...base, kind: 'hist', x, group, density: o.opts.density === true } };
+      return need(!!y, '盒鬚圖需要「Y 軸變數」') ?? { kind: 'chart', spec: { ...base, kind: 'box', y, group: x } };
+    },
+    explain: '先選圖表類型，再把變數放到 X 軸、Y 軸、分組與面板。分組會以不同的灰階、線型或符號區分，印成黑白仍可辨識；面板會依類別分成多個小圖。',
+  },
+  {
     id: 'chartHist',
     menu: '圖表',
     title: '直方圖',
     titleEn: 'Histogram',
     fn: null,
     phase: 1,
-    slots: [{ name: 'x', label: '變數', multiple: false, ...NUM }],
-    options: [b('density', '疊加密度曲線', false, '選項')],
+    slots: [
+      { name: 'x', label: '變數', multiple: false, ...NUM },
+      { name: 'group', label: '分組變數（上下排列比較）', multiple: false, ...FAC, optional: true },
+    ],
+    options: [b('density', '疊加密度曲線', false, '選項'), b('normal', '疊加常態曲線', false, '選項', 'density')],
   },
   {
     id: 'chartBar',
@@ -1222,8 +1610,118 @@ export const ANALYSES: AnalysisDef[] = [
     titleEn: 'Bar Chart',
     fn: null,
     phase: 1,
+    slots: [
+      { name: 'x', label: '類別變數', multiple: false, ...FAC },
+      { name: 'group', label: '集群（分組）變數', multiple: false, ...FAC, optional: true, hint: '放入後成為集群長條圖或堆疊長條圖。' },
+      { name: 'y', label: '摘要變數', multiple: false, ...NUM, optional: true, hint: '長條高度代表這個變數的平均數、中位數或總和；不放則代表次數。' },
+    ],
+    options: [
+      b('percent', '以百分比顯示', false, '選項'),
+      {
+        name: 'stat',
+        type: 'choice',
+        label: '摘要變數的統計量',
+        default: 'mean',
+        choices: [
+          { value: 'mean', label: '平均數' },
+          { value: 'median', label: '中位數' },
+          { value: 'sum', label: '總和' },
+        ],
+        group: '選項',
+      },
+      {
+        name: 'position',
+        type: 'choice',
+        label: '有集群變數時的排列',
+        default: 'dodge',
+        choices: [
+          { value: 'dodge', label: '並排（集群長條圖）' },
+          { value: 'stack', label: '堆疊' },
+          { value: 'fill', label: '堆疊成 100%' },
+        ],
+        group: '選項',
+      },
+      {
+        name: 'error',
+        type: 'choice',
+        label: '平均數的誤差線',
+        default: 'none',
+        choices: [
+          { value: 'none', label: '不顯示' },
+          { value: 'ci', label: '95% 信賴區間' },
+          { value: 'se', label: '標準誤' },
+        ],
+        group: '選項',
+      },
+    ],
+    build(o) {
+      const x = vars(o, 'x')[0], y = vars(o, 'y')[0], group = vars(o, 'group')[0];
+      if (!x) return { kind: 'incomplete', message: '請指定「類別變數」' };
+      // 沒有集群或摘要變數時維持原本的簡單長條圖
+      if (!y && !group) return { kind: 'chart', spec: { ...chartText(o), kind: 'bar', x, percent: o.opts.percent === true } };
+      const stat = (y ? String(o.opts.stat ?? 'mean') : o.opts.percent === true ? 'percent' : 'count') as ChartSpec['stat'];
+      return { kind: 'chart', spec: { ...chartText(o), kind: 'barx', x, y, group, stat, position: (o.opts.position as ChartSpec['position']) ?? 'dodge', error: (o.opts.error as ChartSpec['error']) ?? 'none' } };
+    },
+  },
+  {
+    id: 'chartLine',
+    menu: '圖表',
+    title: '折線圖',
+    titleEn: 'Line Chart',
+    fn: null,
+    phase: 2,
+    slots: [
+      { name: 'x', label: '類別軸變數', multiple: false, ...FAC },
+      { name: 'y', label: '摘要變數', multiple: false, ...NUM, optional: true, hint: '不放則畫出各類別的次數。' },
+      { name: 'group', label: '分組變數（多條線）', multiple: false, ...FAC, optional: true },
+    ],
+    options: [
+      {
+        name: 'stat',
+        type: 'choice',
+        label: '摘要變數的統計量',
+        default: 'mean',
+        choices: [
+          { value: 'mean', label: '平均數' },
+          { value: 'median', label: '中位數' },
+          { value: 'sum', label: '總和' },
+        ],
+        group: '選項',
+      },
+      b('percent', '沒有摘要變數時以百分比顯示', false, '選項'),
+      {
+        name: 'error',
+        type: 'choice',
+        label: '平均數的誤差線',
+        default: 'none',
+        choices: [
+          { value: 'none', label: '不顯示' },
+          { value: 'ci', label: '95% 信賴區間' },
+          { value: 'se', label: '標準誤' },
+        ],
+        group: '選項',
+      },
+    ],
+    build(o) {
+      const x = vars(o, 'x')[0], y = vars(o, 'y')[0], group = vars(o, 'group')[0];
+      if (!x) return { kind: 'incomplete', message: '請指定「類別軸變數」' };
+      const stat = (y ? String(o.opts.stat ?? 'mean') : o.opts.percent === true ? 'percent' : 'count') as ChartSpec['stat'];
+      return { kind: 'chart', spec: { ...chartText(o), kind: 'line', x, y, group, stat, error: (o.opts.error as ChartSpec['error']) ?? 'none' } };
+    },
+  },
+  {
+    id: 'chartPie',
+    menu: '圖表',
+    title: '圓餅圖',
+    titleEn: 'Pie Chart',
+    fn: null,
+    phase: 2,
     slots: [{ name: 'x', label: '類別變數', multiple: false, ...FAC }],
-    options: [b('percent', '以百分比顯示', false, '選項')],
+    options: [],
+    build(o) {
+      const x = vars(o, 'x')[0];
+      return x ? { kind: 'chart', spec: { ...chartText(o), kind: 'pie', x } } : { kind: 'incomplete', message: '請指定「類別變數」' };
+    },
   },
   {
     id: 'chartBox',
@@ -1248,8 +1746,25 @@ export const ANALYSES: AnalysisDef[] = [
     slots: [
       { name: 'x', label: 'X 軸變數', multiple: false, ...NUM },
       { name: 'y', label: 'Y 軸變數', multiple: false, ...NUM },
+      { name: 'group', label: '分組變數（不同符號）', multiple: false, ...FAC, optional: true },
     ],
-    options: [b('regline', '加上迴歸線', false, '選項')],
+    options: [b('regline', '加上迴歸線（有分組時每組各一條）', false, '選項')],
+  },
+  {
+    id: 'chartScatMat',
+    menu: '圖表',
+    title: '散佈圖矩陣',
+    titleEn: 'Scatterplot Matrix',
+    fn: null,
+    phase: 2,
+    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, min: 2 }],
+    options: [],
+    build(o) {
+      const vs = vars(o, 'vars');
+      if (vs.length < 2) return { kind: 'incomplete', message: '「變數」至少需要 2 個變數' };
+      if (vs.length > 8) return { kind: 'incomplete', message: '散佈圖矩陣最多放 8 個變數' };
+      return { kind: 'chart', spec: { kind: 'scatmat', vars: vs, title: chartText(o).title } };
+    },
   },
   {
     id: 'chartMeans',
@@ -1289,7 +1804,7 @@ export const ANALYSES: AnalysisDef[] = [
   },
 ];
 
-const CHART_KIND: Record<string, 'hist' | 'bar' | 'box' | 'scatter' | 'means' | 'qq'> = {
+const CHART_KIND: Record<string, ChartSpec['kind']> = {
   chartHist: 'hist',
   chartBar: 'bar',
   chartBox: 'box',
@@ -1304,29 +1819,33 @@ const CHART_TEXT: OptionDef[] = [
   { name: 'ylab', type: 'text', label: 'Y 軸標籤', default: '', group: '標題與座標軸', placeholder: '（自動）' },
 ];
 
+function chartText(o: AnalysisOptions): Pick<ChartSpec, 'title' | 'xlab' | 'ylab'> {
+  const txt = (k: string) => {
+    const t = String(o.opts[k] ?? '').trim();
+    return t || undefined;
+  };
+  return { title: txt('title'), xlab: txt('xlab'), ylab: txt('ylab') };
+}
+
 for (const def of ANALYSES) {
   if (def.fn !== null) continue;
   def.options = [...def.options, ...CHART_TEXT];
+  if (def.build) continue;
   def.build = function (o) {
     for (const s of def.slots) {
       if (!s.optional && vars(o, s.name).length === 0) return { kind: 'incomplete', message: `請指定「${s.label}」` };
     }
     const one = (k: string) => vars(o, k)[0];
-    const txt = (k: string) => {
-      const t = String(o.opts[k] ?? '').trim();
-      return t || undefined;
-    };
     return {
       kind: 'chart',
       spec: {
+        ...chartText(o),
         kind: CHART_KIND[def.id],
         x: one('x'),
         y: one('y'),
         group: one('group'),
-        title: txt('title'),
-        xlab: txt('xlab'),
-        ylab: txt('ylab'),
         density: o.opts.density === true,
+        normal: o.opts.normal === true,
         regline: o.opts.regline === true,
         percent: o.opts.percent === true,
         error: (o.opts.error as 'ci' | 'se' | 'none') ?? 'ci',
@@ -1355,6 +1874,11 @@ const SPSS_MENU: Record<string, [string, string]> = {
   corrMatrix: ['相關', '雙變數'],
   corrPart: ['相關', '偏相關'],
   linReg: ['迴歸', '線性'],
+  stepReg: ['迴歸', '線性（逐步選取）'],
+  mixed: ['混合模型', '線性'],
+  discrim: ['分類', '區別'],
+  survKM: ['存活分析', 'Kaplan-Meier'],
+  survCox: ['存活分析', 'Cox 迴歸'],
   logRegBin: ['迴歸', '二元 Logistic'],
   logRegMulti: ['迴歸', '多項式 Logistic'],
   logRegOrd: ['迴歸', '次序的'],
@@ -1378,7 +1902,7 @@ for (const def of ANALYSES) {
 }
 
 /** 「分析」選單下的分組順序 */
-export const ANALYZE_GROUPS = ['敘述統計', '比較平均數法', '一般線性模型', '相關', '迴歸', '對數線性', '分類', '維度縮減', '尺度', '無母數檢定'];
+export const ANALYZE_GROUPS = ['敘述統計', '比較平均數法', '一般線性模型', '混合模型', '相關', '迴歸', '對數線性', '分類', '維度縮減', '尺度', '無母數檢定', '存活分析'];
 export const CHART_MENU = '統計圖';
 
 export function defaultOptions(def: AnalysisDef): AnalysisOptions {
@@ -1429,5 +1953,6 @@ export function rSyntax(def: AnalysisDef, o: AnalysisOptions): string | null {
   if (built.kind !== 'jmv') return null;
   if (def.syntax) return def.syntax(o);
   const lines = Object.entries(built.req.args).map(([k, v]) => `    ${k} = ${rValue(v)}`);
-  return `jmv::${built.req.fn}(\n    data = data,\n${lines.join(',\n')})`;
+  const extra = def.syntaxExtra?.(o);
+  return `jmv::${built.req.fn}(\n    data = data,\n${lines.join(',\n')})${extra ? '\n' + extra : ''}`;
 }

@@ -3,6 +3,8 @@ import type { WebR } from 'webr';
 import type {
   ChartSpec,
   ComputeEngine,
+  DataOp,
+  DataOpResult,
   EngineInfo,
   EngineVarMeta,
   ProgressEvent,
@@ -57,7 +59,7 @@ export abstract class WebREngineBase implements ComputeEngine {
       await this.void('pu_set_meta(meta)', { meta: JSON.stringify({ vars: payload.vars }) });
       if (payload.filter) await this.void('pu_set_filter(f)', { f: payload.filter });
       else await this.void('pu_set_filter(NULL)');
-      await this.void('pu_set_case_opts(o)', { o: JSON.stringify({ split: payload.split ?? [], weight: payload.weight ?? null }) });
+      await this.void('pu_set_case_opts(o)', { o: JSON.stringify({ split: payload.split ?? [], weight: payload.weight ?? null, splitMode: payload.splitMode ?? 'separate' }) });
     });
   }
 
@@ -75,6 +77,16 @@ export abstract class WebREngineBase implements ComputeEngine {
     return this.enqueue(async () => {
       try {
         return JSON.parse(await this.str('pu_chart(spec)', { spec: JSON.stringify(spec) })) as RunResult;
+      } catch (e) {
+        return { ok: false, error: String((e as Error).message ?? e) };
+      }
+    });
+  }
+
+  dataOp(op: DataOp): Promise<DataOpResult> {
+    return this.enqueue(async () => {
+      try {
+        return JSON.parse(await this.str('pu_data_op(op)', { op: JSON.stringify(op) })) as DataOpResult;
       } catch (e) {
         return { ok: false, error: String((e as Error).message ?? e) };
       }

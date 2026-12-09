@@ -8,4 +8,4 @@ import './styles.css';
 import { App } from './ui/App';
 
 createRoot(document.getElementById('root')!).render(<App />);
-void store.attachEngine(new BrowserWebREngine());
+void store.attachEngine(() => new BrowserWebREngine());

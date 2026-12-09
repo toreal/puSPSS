@@ -72,13 +72,24 @@ export interface RunRequest {
   roles: Record<string, Role>;
   /** 'pu' 表示呼叫 runtime.R 內自行實作的分析（jmv 沒有的，例如集群分析）；未指定時呼叫 jmv */
   pkg?: 'pu';
+  /** 附加在結果後面的自訂表格（runtime.R 的 pu_an_<fn>），例如 jmv 沒有的事後比較方法 */
+  extra?: { fn: string; args: Record<string, unknown> }[];
 }
 
 export interface ChartSpec {
-  kind: 'hist' | 'bar' | 'box' | 'scatter' | 'means' | 'qq';
+  kind: 'hist' | 'bar' | 'box' | 'scatter' | 'means' | 'qq' | 'barx' | 'line' | 'area' | 'pie' | 'scatmat';
   x?: string;
   y?: string;
   group?: string;
+  /** 依這個類別變數分成多個小圖 */
+  panel?: string;
+  /** 散佈圖矩陣的變數 */
+  vars?: string[];
+  /** 長條圖／折線圖的統計量 */
+  stat?: 'count' | 'percent' | 'mean' | 'median' | 'sum';
+  /** 有分組變數時長條的排列方式 */
+  position?: 'dodge' | 'stack' | 'fill';
+  normal?: boolean;
   title?: string;
   xlab?: string;
   ylab?: string;
@@ -113,7 +124,17 @@ export interface SyncPayload {
   split?: string[];
   /** 加權觀察值：加權變數名稱（次數加權） */
   weight?: string | null;
+  /** 分割檔案的輸出方式：separate 依群組分開列出（預設）；compare 併在同一張表比較 */
+  splitMode?: 'separate' | 'compare';
 }
+
+/** 資料管理作業（聚合、重新架構）：在 R 端計算，回傳新的變數 */
+export type DataOp =
+  | { op: 'aggregate'; by: string[]; aggs: { src: string; fn: string; name: string }[]; count: string | null; mode: 'replace' | 'add' }
+  | { op: 'tolong'; keep: string[]; stack: string[]; indexName: string; valueName: string; dropMissing: boolean }
+  | { op: 'towide'; id: string[]; index: string; values: string[]; keep: string[] };
+
+export type DataOpResult = ({ ok: true } & SavData) | { ok: false; error: string };
 
 export interface EngineInfo {
   r: string;
@@ -148,4 +169,5 @@ export interface ComputeEngine {
   chart(spec: ChartSpec): Promise<RunResult>;
   readSav(bytes: Uint8Array): Promise<SavData>;
   writeSav(vars: EngineVarMeta[]): Promise<Uint8Array>;
+  dataOp(op: DataOp): Promise<DataOpResult>;
 }

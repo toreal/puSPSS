@@ -259,13 +259,17 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
                   if (err) store.notify(err, 'error');
                 }}
               >
-                儲存集群成員為新變數
+                儲存為新變數
               </button>{' '}
               {sv.label}
             </p>
           ))}
           {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
-          {store.split.length > 0 && <p className="rnote">已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析。</p>}
+          {store.split.length > 0 && (
+            <p className="rnote">
+              已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析{store.splitMode === 'compare' ? '；欄位相同的表格併成一張比較' : ''}。
+            </p>
+          )}
           {store.weight && <p className="rnote">觀察值已依「{store.weightName}」加權，加權後共 {res.n.toLocaleString()} 個觀察值。</p>}
           {warnings.map((w, i) => (
             <p className="rwarn" key={i}>

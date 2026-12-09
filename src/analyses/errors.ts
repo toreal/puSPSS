@@ -18,7 +18,13 @@ const RULES: Rule[] = [
   { re: /PU_SPLITMANY/, msg: () => '分割檔案的組別超過 50 個', hint: '請改用組別較少的分組變數，或到「資料 → 分割檔案」解除分割。' },
   { re: /PU_SPLITEMPTY/, msg: () => '分組變數全部是遺漏值，沒有可分析的觀察值', hint: '請到「資料 → 分割檔案」更換分組變數或解除分割。' },
   { re: /PU_CLUSTFEW/, msg: () => '有效觀察值太少，無法分成指定的集群個數', hint: '請減少集群個數，或檢查遺漏值與篩選條件。數值完全相同的觀察值不能分到不同的集群。' },
-  { re: /PU_CLUSTBIG/, msg: () => '階層集群分析最多處理 2,000 個觀察值', hint: '觀察值較多時請改用 K 平均數集群分析，或先篩選觀察值。' },
+  { re: /PU_CLUSTBIG/, msg: () => '階層集群分析最多處理 5,000 個觀察值', hint: '觀察值較多時請改用 K 平均數集群分析，或先篩選觀察值。' },
+  { re: /PU_STEPNONE/, msg: () => '沒有任何自變數達到進入模型的標準', hint: '所有候選自變數的 p 值都大於進入標準 (PIN)。可以放寬進入標準，或改用一般的線性迴歸（強迫進入法）。' },
+  { re: /PU_STEPPIN/, msg: () => '進入的機率 (PIN) 不可大於移除的機率 (POUT)' },
+  { re: /PU_MIXEDGROUPS/, msg: () => '集群變數必須至少有兩個群組，而且群組數要少於觀察值個數', hint: '每個觀察值各自一群時無法估計隨機效果。重複量數資料請先用「資料 → 重新架構」轉成長格式。' },
+  { re: /PU_SURVNEG/, msg: () => '時間變數不可以有負值' },
+  { re: /PU_SURVNOEVENT/, msg: () => '沒有任何觀察值發生事件', hint: '請確認「代表事件發生的數值」與狀態變數的編碼一致（例如 1 = 事件發生、0 = 設限）。' },
+  { re: /PU_CHARTNEEDY/, msg: () => '這個統計量需要指定 Y 軸（摘要）變數', hint: '要畫次數或百分比時，請把統計量改成次數或百分比。' },
   { re: /PU_FEWDATA/, msg: () => '有效資料筆數不足，無法繪圖', hint: '請檢查篩選條件與遺漏值設定。' },
   {
     re: /No observations remain|contains? (only|all) missing|0 (non-NA|rows)|dataset contains 0 rows|no non-missing/i,
@@ -67,7 +73,11 @@ export function friendlyError(original: string): FriendlyError {
 }
 
 const WARNINGS: [RegExp, string][] = [
-  [/PU_WEIGHT_ROUNDED/, '加權變數含有非整數的值，已四捨五入成整數後再加權（SPSS 的部分程序會直接使用小數加權，結果可能略有不同）。'],
+  [/PU_WEIGHT_ROUNDED/, '加權變數含有非整數的值。這項分析無法直接使用小數加權，已把每個觀察值的加權值四捨五入成整數（SPSS 會直接使用小數，結果可能略有不同）。'],
+  [/PU_WEIGHT_CELLS/, '加權變數含有非整數的值，已把每個儲存格（類別組合）的加權次數加總後四捨五入，與 SPSS 交叉表的預設作法相同。'],
+  [/PU_KM_MAXIT/, 'K 平均數在最大迭代次數內尚未收斂（集群中心仍在移動），可調高最大迭代次數。'],
+  [/boundary \(singular\) fit|singular/i, '混合模型的適配結果為奇異（某個隨機效果的變異數估計為 0），模型可能過於複雜。'],
+  [/failed to converge|convergence code/i, '模型未收斂，結果可能不可靠；可嘗試把連續變數標準化或簡化模型。'],
   [/Quick-TRANSfer stage steps exceeded|did not converge in \d+ iterations/i, 'K 平均數演算法在迭代上限內未收斂，分群結果可能不穩定，請嘗試不同的集群個數或先將變數標準化。'],
   [/ultra-Heywood/i, '偵測到 Heywood 個案（共同性大於 1），因素解可能不適當，請謹慎解讀或減少因素個數。'],
   [/Chi-squared approximation may be incorrect/i, '部分儲存格的期望次數過小，χ² 近似可能不準確。'],

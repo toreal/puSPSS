@@ -171,7 +171,8 @@ describe('集群分析', () => {
   });
 
   it('K 平均數：集群大小、中心與 ANOVA 與直接呼叫 kmeans 一致', async () => {
-    const res = ok(await run('clusterKM', { vars: VARS }, { k: 3, dist: true }));
+    // 與 R 的 kmeans 比對時採「多次隨機起始」；預設的 SPSS 起始法另在 extra.test.ts 驗證
+    const res = ok(await run('clusterKM', { vars: VARS }, { k: 3, dist: true, init: 'random' }));
     const base = `local({ x <- ${X}; set.seed(20240101); km <- kmeans(x, 3, nstart = 25, iter.max = 100); o <- order(km$centers[, 1]); `;
     const size = await R(`${base} km$size[o] })`);
     const centers = await R(`${base} as.vector(km$centers[o, ]) })`);

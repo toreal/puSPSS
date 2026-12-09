@@ -18,7 +18,8 @@ import { sampleDataset } from '../data/sample';
 import { describeTransform } from '../data/transforms';
 import { AnalysisPanel } from './AnalysisPanel';
 import { DataGrid } from './DataGrid';
-import { MergeDialog, SplitDialog, WeightDialog } from './dataDialogs';
+import { AggregateDialog, MergeDialog, RestructureDialog, SplitDialog, WeightDialog } from './dataDialogs';
+import { SyntaxDialog } from './SyntaxDialog';
 import { ComputeDialog, FilterDialog, ImportDialog, RecodeDialog, ReverseDialog, SortDialog, type ImportSource } from './dialogs';
 import { useKey, useStore } from './hooks';
 import { Results } from './Results';
@@ -30,6 +31,9 @@ type Dialog =
   | { kind: 'import'; source: ImportSource; merge?: MergeMode }
   | { kind: 'merge'; mode: MergeMode; other: Dataset; otherName: string }
   | { kind: 'split' }
+  | { kind: 'aggregate' }
+  | { kind: 'restructure' }
+  | { kind: 'syntax' }
   | { kind: 'weight' }
   | { kind: 'compute'; editId?: string }
   | { kind: 'recode'; editId?: string }
@@ -154,7 +158,7 @@ export function App() {
   const confirmDiscard = () => !store.dirty || !hasData || window.confirm('目前的專案尚未儲存，確定要捨棄變更嗎？');
 
   const saveProject = async () => {
-    const json = serializeProject({ ds: store.ds, filter: store.filter, blocks: store.blocks, settings: store.settings, split: store.split, weight: store.weight }, APP);
+    const json = serializeProject({ ds: store.ds, filter: store.filter, blocks: store.blocks, settings: store.settings, split: store.split, splitMode: store.splitMode, weight: store.weight }, APP);
     download(await packProject(json), `${store.fileName}${PROJECT_EXT}`, 'application/octet-stream');
     store.markSaved();
     store.notify('專案檔已下載。檔案內含資料、變數定義、轉換規則、分析設定與結果。');
@@ -288,6 +292,8 @@ export function App() {
         { label: '', separator: true },
         { label: '儲存專案檔', hint: 'Ctrl+S', onClick: () => void saveProject(), disabled: !hasData },
         { label: '', separator: true },
+        { label: 'SPSS 語法…', onClick: () => setDialog({ kind: 'syntax' }), disabled: !hasData },
+        { label: '', separator: true },
         { label: '匯出資料為 CSV', onClick: () => void exportData('csv'), disabled: !hasData },
         { label: '匯出資料為 TSV', onClick: () => void exportData('tsv'), disabled: !hasData },
         { label: '匯出資料為 Excel (.xlsx)', onClick: () => void exportData('xlsx'), disabled: !hasData },
@@ -319,6 +325,9 @@ export function App() {
             { label: '新增變數…', onClick: () => pickMergeFile('vars'), disabled: !hasData },
           ],
         },
+        { label: '聚合…', onClick: () => setDialog({ kind: 'aggregate' }), disabled: !hasData },
+        { label: '重新架構…', onClick: () => setDialog({ kind: 'restructure' }), disabled: !hasData },
+        { label: '', separator: true },
         { label: store.split.length ? '分割檔案…（已啟用）' : '分割檔案…', onClick: () => setDialog({ kind: 'split' }), disabled: !hasData },
         { label: store.weight ? '加權觀察值…（已啟用）' : '加權觀察值…', onClick: () => setDialog({ kind: 'weight' }), disabled: !hasData },
         { label: '', separator: true },
@@ -473,7 +482,7 @@ export function App() {
                 )}
                 {store.split.length > 0 && (
                   <button className="chip" onClick={() => setDialog({ kind: 'split' })} title="每個分析都依這些變數的組別各做一次；按一下修改或解除">
-                    分割依據：{store.splitNames.join('、')}
+                    {store.splitMode === 'compare' ? '比較群組' : '分割依據'}：{store.splitNames.join('、')}
                   </button>
                 )}
                 {store.weight && (
@@ -516,6 +525,11 @@ export function App() {
           {engineText}
         </span>
         {es.state === 'loading' && <progress max={100} value={pct ?? undefined} aria-label="統計引擎載入進度" />}
+        {store.canRetryEngine && (
+          <button className="retry" onClick={() => store.retryEngine()} title="重新下載並啟動統計引擎；資料與分析設定都會保留">
+            重試
+          </button>
+        )}
         <span className="spacer" />
         {hasData && (
           <span>
@@ -538,6 +552,9 @@ export function App() {
       )}
       {dialog?.kind === 'merge' && <MergeDialog mode={dialog.mode} other={dialog.other} otherName={dialog.otherName} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'split' && <SplitDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'aggregate' && <AggregateDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'restructure' && <RestructureDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'syntax' && <SyntaxDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'weight' && <WeightDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'compute' && <ComputeDialog editId={dialog.editId} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'recode' && <RecodeDialog editId={dialog.editId} onClose={() => setDialog(null)} />}
@@ -582,7 +599,7 @@ function About({ onClose }: { onClose: () => void }) {
               <li>ggplot2 {info.ggplot2}</li>
             </ul>
           )}
-          <p className="hint">部分預設值與 SPSS 不同（例如 t 檢定同時列出 Welch 校正、ANOVA 效果量的選項），數字若與教材不同請參考差異清單。線性迴歸不提供逐步選取法。集群分析以 R 內建的 kmeans 與 hclust 計算。</p>
+          <p className="hint">部分預設值與 SPSS 不同（例如 t 檢定同時列出 Welch 校正、ANOVA 效果量的選項），數字若與教材不同請參考差異清單。jmv 沒有的分析（逐步迴歸、事後比較 LSD／Bonferroni／Scheffé、集群、區別、線性混合模型、存活分析）以 R 內建函數與 MASS、lmerTest、survival 套件計算。</p>
         </div>
       </div>
     </div>

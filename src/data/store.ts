@@ -2,9 +2,10 @@
 import { ANALYSIS_BY_ID, build, defaultOptions } from '../analyses/defs';
 import { friendlyError, type FriendlyError } from '../analyses/errors';
 import type { AnalysisOptions } from '../analyses/types';
-import type { ComputeEngine, EngineInfo, EngineVarMeta, ProgressEvent, RItem, RunResult } from '../engine/types';
+import type { ComputeEngine, DataOp, EngineInfo, EngineVarMeta, ProgressEvent, RItem, RunResult, SavData } from '../engine/types';
+import { datasetFromSav } from './io';
 import { DEFAULT_FORMAT, type FormatSettings } from '../results/format';
-import { ExprError, parseDate } from './expr';
+import { ExprError, compile, parseDate } from './expr';
 import {
   MAX_ROWS,
   MAX_VARS,
@@ -62,8 +63,11 @@ interface Snapshot {
   nrow: number;
   filter: FilterState;
   split: string[];
+  splitMode: SplitMode;
   weight: string | null;
 }
+
+export type SplitMode = 'separate' | 'compare';
 
 export interface EngineStatus {
   state: 'idle' | 'loading' | 'ready' | 'error';
@@ -81,6 +85,8 @@ export class Store {
   filterError: string | null = null;
   /** 分割檔案：分組變數的 id；空陣列表示不分割 */
   split: string[] = [];
+  /** 分割檔案的輸出方式：separate 依群組組織輸出；compare 比較群組（併在同一張表） */
+  splitMode: SplitMode = 'separate';
   /** 加權觀察值：加權變數的 id；null 表示不加權 */
   weight: string | null = null;
   transformErrors: Record<string, string> = {};
@@ -93,6 +99,7 @@ export class Store {
   toast: { text: string; kind: 'info' | 'error' } | null = null;
 
   private engine: ComputeEngine | null = null;
+  private engineFactory: (() => ComputeEngine) | null = null;
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
   private listeners = new Set<() => void>();
@@ -127,8 +134,14 @@ export class Store {
   }
 
   // ---- 計算引擎 ----------------------------------------------------------
-  async attachEngine(engine: ComputeEngine) {
+  /** 傳入建立引擎的函數時，啟動失敗後可以用 retryEngine() 重新啟動，不必重新整理頁面 */
+  async attachEngine(engine: ComputeEngine | (() => ComputeEngine)) {
+    if (typeof engine === 'function') {
+      this.engineFactory = engine;
+      engine = engine();
+    }
     this.engine = engine;
+    this.resetSent();
     this.engineStatus = { state: 'loading' };
     this.emit();
     try {
@@ -145,10 +158,28 @@ export class Store {
       const network = e instanceof TypeError && /fetch|network|load failed/i.test(msg);
       this.engineStatus = {
         state: 'error',
-        error: network ? '下載 R 執行環境時連線中斷（網路不通，或提供網頁的伺服器已停止）。請確認連線後重新整理頁面；重新整理前請先儲存專案檔。' : msg,
+        error: (network ? '下載 R 執行環境時連線中斷（網路不通，或提供網頁的伺服器已停止）。請確認連線後按「重試」。' : msg).replace(/請確認網路連線後重新整理頁面；重新整理前請先儲存專案檔。/, '請確認網路連線後按「重試」。'),
       };
       this.emit();
     }
+  }
+
+  get canRetryEngine() {
+    return this.engineFactory !== null && this.engineStatus.state === 'error';
+  }
+
+  /** 引擎啟動失敗後重新啟動；資料與分析設定都保留，啟動後自動重算 */
+  retryEngine() {
+    if (!this.canRetryEngine) return;
+    for (const b of this.blocks) if (b.kind === 'analysis' && b.status !== 'incomplete') this.patchBlock(b.id, { status: 'stale' });
+    void this.attachEngine(this.engineFactory!);
+  }
+
+  private resetSent() {
+    this.sent = new Map();
+    this.sentMeta = '';
+    this.sentMask = undefined;
+    this.sentCase = '';
   }
 
   engineMeta(): EngineVarMeta[] {
@@ -172,9 +203,9 @@ export class Store {
     const metaKey = JSON.stringify(vars);
     const split = this.splitNames;
     const weight = this.weightName;
-    const caseKey = JSON.stringify([split, weight]);
+    const caseKey = JSON.stringify([split, weight, this.splitMode]);
     if (!changed.length && metaKey === this.sentMeta && mask === this.sentMask && caseKey === this.sentCase) return;
-    await this.engine.sync({ changed, ids: vars.map((v) => v.id), vars, filter: mask, split, weight });
+    await this.engine.sync({ changed, ids: vars.map((v) => v.id), vars, filter: mask, split, weight, splitMode: this.splitMode });
     this.sent = new Map(this.ds.vars.map((v) => [v.id, this.ds.cols[v.id]]));
     this.sentMeta = metaKey;
     this.sentMask = mask;
@@ -192,13 +223,14 @@ export class Store {
 
   // ---- 復原／重做 --------------------------------------------------------
   private snapshot(): Snapshot {
-    return { vars: this.ds.vars, cols: this.ds.cols, nrow: this.ds.nrow, filter: this.filter, split: this.split, weight: this.weight };
+    return { vars: this.ds.vars, cols: this.ds.cols, nrow: this.ds.nrow, filter: this.filter, split: this.split, splitMode: this.splitMode, weight: this.weight };
   }
   private restore(s: Snapshot) {
     this.ds = { vars: s.vars, cols: s.cols, nrow: s.nrow };
     this.filter = s.filter;
     // 分組或加權變數被刪除、或加權變數不再是數值時，自動解除設定
     this.split = s.split.filter((id) => s.vars.some((v) => v.id === id));
+    this.splitMode = s.splitMode;
     this.weight = s.vars.some((v) => v.id === s.weight && v.type === 'numeric') ? s.weight : null;
   }
   private commit(next: Partial<Snapshot>) {
@@ -275,10 +307,10 @@ export class Store {
   }
 
   /** 分割檔案：之後每個分析都依這些變數的組別各做一次；傳入空陣列則解除 */
-  setSplit(ids: string[]): string | null {
+  setSplit(ids: string[], mode: SplitMode = 'separate'): string | null {
     const list = [...new Set(ids)].filter((id) => this.variable(id));
     if (list.length > 3) return '分組變數最多 3 個';
-    this.commit({ split: list });
+    this.commit({ split: list, splitMode: list.length ? mode : 'separate' });
     return null;
   }
 
@@ -309,6 +341,7 @@ export class Store {
     this.ds = ds;
     this.filter = { expr: '', enabled: false };
     this.split = [];
+    this.splitMode = 'separate';
     this.weight = null;
     this.undoStack = [];
     this.redoStack = [];
@@ -531,9 +564,76 @@ export class Store {
     const sv = b && b.kind === 'analysis' && b.result?.ok ? b.result.saved?.[index] : undefined;
     if (!sv) return '找不到可儲存的結果';
     if (sv.values.length !== this.ds.nrow) return '資料在分析之後已變動，請等分析重新計算後再儲存';
-    const v = this.addVariable({ name: sv.name, label: sv.label, type: 'numeric', measure: 'nominal', decimals: 0 }, sv.values);
+    const whole = sv.values.every((x) => x === null || Number.isInteger(x));
+    const v = this.addVariable({ name: sv.name, label: sv.label, type: 'numeric', measure: whole ? 'nominal' : 'continuous', decimals: whole ? 0 : 3 }, sv.values);
     if (!v) return '無法新增變數';
-    this.notify(`已新增變數「${v.name}」。這是當下的分群結果，之後資料或選項變動時不會自動更新。`);
+    this.notify(`已新增變數「${v.name}」。這是當下的分析結果，之後資料或選項變動時不會自動更新。`);
+    return null;
+  }
+
+  // ---- 聚合與重新架構（在 R 端計算） ------------------------------------
+  private async runDataOp(op: DataOp): Promise<SavData | string> {
+    if (!this.engine || this.engineStatus.state !== 'ready') return '這項功能需要統計引擎，請等引擎載入完成後再試一次';
+    try {
+      await this.syncEngine();
+      const res = await this.engine.dataOp(op);
+      if (!res.ok) return dataOpError(res.error);
+      return res;
+    } catch (e) {
+      return String((e as Error).message ?? e);
+    }
+  }
+
+  /** R 回傳的變數轉成資料集；名稱與目前資料相同的變數沿用原本的標籤、值標籤、遺漏值與測量尺度 */
+  private adopt(res: SavData): Dataset {
+    const ds = datasetFromSav(res).ds;
+    return {
+      ...ds,
+      vars: ds.vars.map((v) => {
+        const old = this.varByName(v.name);
+        return old ? { ...v, label: old.label, valueLabels: old.valueLabels, missing: old.missing, measure: old.measure, type: old.type, decimals: old.decimals } : v;
+      }),
+    };
+  }
+
+  /** 聚合：mode 為 replace 時以聚合後的資料取代目前資料（一組一列）；add 時把聚合結果加成新變數。回傳錯誤訊息或 null */
+  async aggregate(op: Extract<DataOp, { op: 'aggregate' }>): Promise<string | null> {
+    const names = [...op.aggs.map((a) => a.name), ...(op.count ? [op.count] : [])];
+    const taken = op.mode === 'add' ? this.ds.vars.map((v) => v.name) : op.by;
+    const seen: string[] = [...taken];
+    for (const n of names) {
+      const err = validateName(n, seen);
+      if (err) return `新變數「${n}」：${err}`;
+      seen.push(n);
+    }
+    if (op.mode === 'add' && this.ds.vars.length + names.length > MAX_VARS) return `變數個數上限為 ${MAX_VARS} 個`;
+    const res = await this.runDataOp(op);
+    if (typeof res === 'string') return res;
+    const out = this.adopt(res);
+    if (op.mode === 'replace') {
+      this.commit({ vars: out.vars, cols: out.cols, nrow: out.nrow, filter: { expr: '', enabled: false } });
+      this.notify(`已聚合成 ${out.nrow.toLocaleString()} 列。可按復原回到原本的資料。`);
+    } else {
+      if (out.nrow !== this.ds.nrow) return '資料在計算期間已變動，請再試一次';
+      this.commit({ vars: [...this.ds.vars, ...out.vars], cols: { ...this.ds.cols, ...out.cols } });
+      this.notify(`已新增 ${out.vars.length} 個聚合變數。這是當下的計算結果，之後資料變動時不會自動更新。`);
+    }
+    return null;
+  }
+
+  /** 重新架構（寬轉長、長轉寬）：以轉換後的資料取代目前資料，可復原。回傳錯誤訊息或 null */
+  async restructure(op: Extract<DataOp, { op: 'tolong' | 'towide' }>): Promise<string | null> {
+    if (op.op === 'tolong') {
+      const err = validateName(op.indexName, op.keep) ?? validateName(op.valueName, [...op.keep, op.indexName]);
+      if (err) return err;
+    }
+    const res = await this.runDataOp(op);
+    if (typeof res === 'string') return res;
+    if (res.vars.length > MAX_VARS) return `轉換後共有 ${res.vars.length} 個變數，超過上限 ${MAX_VARS} 個`;
+    if (res.n > MAX_ROWS) return `轉換後共有 ${res.n.toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列`;
+    const out = this.adopt(res);
+    this.commit({ vars: out.vars, cols: out.cols, nrow: out.nrow, filter: { expr: '', enabled: false } });
+    this.notify(`已重新架構為 ${out.nrow.toLocaleString()} 列、${out.vars.length} 個變數。可按復原回到原本的資料。`);
     return null;
   }
 
@@ -573,6 +673,44 @@ export class Store {
     return v ? null : '無法新增變數';
   }
 
+  /** 算式是否用到某個變數 */
+  exprUses(expr: string, name: string): boolean {
+    try {
+      return compile(expr, this.ds.vars.map((v) => v.name)).vars.includes(name);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 以算式的結果指定變數的值（一次性套用，不保存成規則，可復原）；算式可以用到這個變數原本的值。
+   * cond 不為 null 時只有條件成立的觀察值會被指定，其餘保留原值（變數不存在時為遺漏值）。
+   */
+  computeWhere(name: string, expr: string, cond: string | null): string | null {
+    const old = this.varByName(name);
+    let out: CellValue[];
+    let mask: boolean[] | null = null;
+    try {
+      out = evalTransform({ kind: 'compute', expr }, this.ds, this.ds.cols);
+      if (cond !== null) mask = evalFilter(cond, this.ds);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const base = old ? this.ds.cols[old.id] : null;
+    if (mask) out = out.map((x, i) => (mask![i] ? x : base ? (base[i] ?? null) : null));
+    if (!old) {
+      const err = validateName(name, this.ds.vars.map((v) => v.name));
+      if (err) return err;
+      const numeric = out.every((x) => x === null || typeof x === 'number');
+      const whole = out.every((x) => x === null || (typeof x === 'number' && Number.isInteger(x)));
+      return this.addVariable({ name: name.trim(), type: numeric ? 'numeric' : 'text', measure: numeric ? 'continuous' : 'nominal', decimals: whole ? 0 : 2 }, out) ? null : '無法新增變數';
+    }
+    if (old.type === 'numeric' && out.some((x) => typeof x === 'string')) return '數值變數不能存入文字，請改存成新變數';
+    const vars = this.ds.vars.map((x) => (x.id === old.id ? { ...x, transform: undefined } : x));
+    this.commit({ vars, cols: { ...this.ds.cols, [old.id]: out } });
+    return null;
+  }
+
   /** 重新編碼並覆蓋原變數（一次性套用，可復原） */
   recodeInPlace(id: string, rules: RecodeRule[]): string | null {
     const v = this.variable(id);
@@ -600,8 +738,22 @@ export class Store {
     this.emit();
   }
 
-  addText(after?: string) {
-    const b: TextBlock = { kind: 'text', id: newId(), text: '' };
+  /** 以指定的變數與選項新增分析並立即計算（語法視窗使用）；不開啟對話框 */
+  addAnalysisWith(defId: string, slots: AnalysisOptions['slots'], opts: AnalysisOptions['opts']): string {
+    const def = ANALYSIS_BY_ID[defId];
+    const options = defaultOptions(def);
+    for (const k of Object.keys(slots)) if (k in options.slots) options.slots[k] = slots[k];
+    for (const k of Object.keys(opts)) if (k in options.opts) options.opts[k] = opts[k];
+    const b: AnalysisBlock = { kind: 'analysis', id: newId(), defId, options, status: 'stale' };
+    this.blocks = [...this.blocks, b];
+    this.dirty = true;
+    this.emit();
+    void this.runBlock(b.id);
+    return b.id;
+  }
+
+  addText(after?: string, text = '') {
+    const b: TextBlock = { kind: 'text', id: newId(), text };
     const i = after ? this.blocks.findIndex((x) => x.id === after) : -1;
     const blocks = this.blocks.slice();
     blocks.splice(i < 0 ? blocks.length : i + 1, 0, b);
@@ -735,10 +887,11 @@ export class Store {
   }
 
   /** 載入專案檔的內容（結果維持儲存時的樣子，不重算） */
-  loadProject(p: { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split?: string[]; weight?: string | null }, fileName: string) {
+  loadProject(p: { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split?: string[]; splitMode?: SplitMode; weight?: string | null }, fileName: string) {
     this.ds = p.ds;
     this.filter = p.filter;
     this.split = (p.split ?? []).filter((id) => p.ds.vars.some((v) => v.id === id));
+    this.splitMode = this.split.length && p.splitMode === 'compare' ? 'compare' : 'separate';
     this.weight = p.ds.vars.some((v) => v.id === p.weight && v.type === 'numeric') ? p.weight! : null;
     this.blocks = p.blocks.map((b) => (b.kind === 'analysis' ? { ...b, status: b.result ? ('idle' as const) : ('stale' as const) } : b));
     this.settings = { ...DEFAULT_SETTINGS, ...p.settings };
@@ -746,10 +899,7 @@ export class Store {
     this.redoStack = [];
     this.activeBlock = null;
     this.fileName = fileName;
-    this.sent = new Map();
-    this.sentMeta = '';
-    this.sentMask = undefined;
-    this.sentCase = '';
+    this.resetSent();
     this.recompute();
     this.dirty = false;
     this.emit();
@@ -773,6 +923,15 @@ function localizeGroupErrors(items: RItem[]) {
       it.content = `這一組無法完成分析：${fe.message}。${fe.hint ?? ''}`;
     }
   }
+}
+
+function dataOpError(e: string): string {
+  if (/PU_WIDEDUP/.test(e)) return '同一個識別變數的組合裡，索引變數有重複的值，無法判斷要放到哪一欄。請確認識別變數與索引變數的組合不重複。';
+  if (/PU_WIDENAINDEX/.test(e)) return '索引變數有遺漏值，請先補上或篩選掉這些觀察值';
+  if (/PU_WIDEMANY/.test(e)) return '索引變數的相異值超過 100 個，會產生太多變數';
+  if (/PU_RESHAPEFEW/.test(e)) return '請選擇至少 2 個要堆疊的變數';
+  const fe = friendlyError(e);
+  return fe.message === '分析無法完成' ? `無法完成：${e}` : fe.message;
 }
 
 export const store = new Store();

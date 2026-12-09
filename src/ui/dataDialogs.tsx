@@ -1,5 +1,6 @@
 // 「資料」選單的對話框：分割檔案、加權觀察值、合併檔案。
 import { useMemo, useState } from 'react';
+import { uniqueName } from '../data/model';
 import { commonKeys, planCases } from '../data/merge';
 import type { Dataset } from '../data/model';
 import { useStore } from './hooks';
@@ -9,12 +10,14 @@ import { MeasureBadge, Modal } from './Modal';
 
 export function SplitDialog(props: { onClose: () => void }) {
   const store = useStore();
-  const [on, setOn] = useState(store.split.length > 0);
+  const [mode, setMode] = useState<'off' | 'compare' | 'separate'>(store.split.length ? store.splitMode : 'off');
+  const on = mode !== 'off';
+  const setOn = (v: boolean) => setMode(v ? (mode === 'off' ? 'compare' : mode) : 'off');
   const [picked, setPicked] = useState<string[]>(store.split);
   const [error, setError] = useState<string | null>(null);
   const save = () => {
     if (on && !picked.length) return setError('請至少選擇一個分組變數');
-    const err = store.setSplit(on ? picked : []);
+    const err = store.setSplit(on ? picked : [], mode === 'compare' ? 'compare' : 'separate');
     if (err) setError(err);
     else props.onClose();
   };
@@ -36,8 +39,12 @@ export function SplitDialog(props: { onClose: () => void }) {
         分析所有觀察值，不建立群組
       </label>
       <label className="check">
-        <input type="radio" name="split-mode" checked={on} onChange={() => setOn(true)} />
-        依群組組織輸出（每一組各做一次分析）
+        <input type="radio" name="split-mode" checked={mode === 'compare'} onChange={() => setMode('compare')} />
+        比較群組（各組的結果併在同一張表，方便對照）
+      </label>
+      <label className="check">
+        <input type="radio" name="split-mode" checked={mode === 'separate'} onChange={() => setMode('separate')} />
+        依群組組織輸出（每一組的結果分開列出）
       </label>
       <div className="field-label">分組依據（最多 3 個，依勾選順序）</div>
       <ul className="varlist check-list">
@@ -62,7 +69,7 @@ export function SplitDialog(props: { onClose: () => void }) {
       </ul>
       {error && <div className="field-error" role="alert">{error}</div>}
       <p className="hint">
-        設定後，之後的每個分析與圖表都會依分組變數的每一個組別各做一次，結果依組別分開列出，直到解除分割為止。分組變數為遺漏值的觀察值不納入；不需要先排序。組別最多 50 個。
+        設定後，之後的每個分析與圖表都會依分組變數的每一個組別各做一次，直到解除分割為止。「比較群組」把各組的表格併成一張，最前面多一欄組別；各組欄位不同的表格（例如類別不同的交叉表）與圖表仍會分開列出。分組變數為遺漏值的觀察值不納入；不需要先排序。組別最多 50 個。
       </p>
     </Modal>
   );
@@ -232,6 +239,263 @@ export function MergeDialog(props: { mode: 'cases' | 'vars'; other: Dataset; oth
         </>
       )}
       {error && <div className="field-error" role="alert">{error}</div>}
+    </Modal>
+  );
+}
+
+// ---- 聚合 -----------------------------------------------------------------
+
+const AGG_FNS: [string, string, string][] = [
+  ['mean', '平均數', '_mean'],
+  ['sum', '總和', '_sum'],
+  ['median', '中位數', '_median'],
+  ['sd', '標準差', '_sd'],
+  ['min', '最小值', '_min'],
+  ['max', '最大值', '_max'],
+  ['n', '有效個數', '_n'],
+  ['nmiss', '遺漏個數', '_nmiss'],
+  ['first', '第一個值', '_first'],
+  ['last', '最後一個值', '_last'],
+];
+
+function CheckList(props: { ids: string[]; picked: string[]; onChange: (ids: string[]) => void; disabled?: (id: string) => boolean }) {
+  const store = useStore();
+  return (
+    <ul className="varlist check-list">
+      {props.ids.map((id) => {
+        const v = store.variable(id)!;
+        return (
+          <li key={id}>
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={props.disabled?.(id)}
+                checked={props.picked.includes(id)}
+                onChange={(e) => props.onChange(e.target.checked ? [...props.picked, id] : props.picked.filter((x) => x !== id))}
+              />
+              <MeasureBadge measure={v.measure} />
+              <span className="vn">{v.name}</span>
+              {v.label && <span className="vl">{v.label}</span>}
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function AggregateDialog(props: { onClose: () => void }) {
+  const store = useStore();
+  const all = store.ds.vars;
+  const [by, setBy] = useState<string[]>([]);
+  const [aggs, setAggs] = useState<{ src: string; fn: string; name: string }[]>([]);
+  const [count, setCount] = useState(true);
+  const [countName, setCountName] = useState('N_BREAK');
+  const [mode, setMode] = useState<'add' | 'replace'>('add');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const nameOf = (id: string) => store.variable(id)?.name ?? '';
+  const autoName = (src: string, fn: string, others: string[]) => uniqueName(nameOf(src) + (AGG_FNS.find((f) => f[0] === fn)?.[2] ?? ''), [...all.map((v) => v.name), ...others]);
+  const candidates = all.filter((v) => !by.includes(v.id));
+  const add = () => {
+    const src = candidates.find((v) => v.type === 'numeric') ?? candidates[0];
+    if (src) setAggs([...aggs, { src: src.id, fn: src.type === 'numeric' ? 'mean' : 'first', name: autoName(src.id, src.type === 'numeric' ? 'mean' : 'first', aggs.map((a) => a.name)) }]);
+  };
+  const patch = (i: number, p: Partial<{ src: string; fn: string }>) =>
+    setAggs(
+      aggs.map((a, j) => {
+        if (j !== i) return a;
+        const next = { ...a, ...p };
+        if (store.variable(next.src)?.type !== 'numeric' && !['first', 'last'].includes(next.fn)) next.fn = 'first';
+        return { ...next, name: autoName(next.src, next.fn, aggs.filter((_, k) => k !== i).map((x) => x.name)) };
+      }),
+    );
+  const save = async () => {
+    if (!by.length) return setError('請至少選擇一個分組（分段）變數');
+    if (!aggs.length && !count) return setError('請新增至少一個聚合變數，或勾選「各組的觀察值個數」');
+    setBusy(true);
+    const err = await store.aggregate({ op: 'aggregate', by: by.map(nameOf), aggs: aggs.map((a) => ({ src: nameOf(a.src), fn: a.fn, name: a.name.trim() })), count: count ? countName.trim() : null, mode });
+    setBusy(false);
+    if (err) setError(err);
+    else props.onClose();
+  };
+  return (
+    <Modal
+      title="聚合"
+      wide
+      onClose={props.onClose}
+      footer={
+        <>
+          <button onClick={props.onClose}>取消</button>
+          <button className="primary" onClick={() => void save()} disabled={busy}>
+            {busy ? '計算中…' : '確定'}
+          </button>
+        </>
+      }
+    >
+      <p className="hint">依分組變數把觀察值分組，計算每一組的摘要統計量。例如算出每個班級的平均成績，再併回每位學生的資料。</p>
+      <div className="field-label">分組（分段）變數</div>
+      <CheckList ids={all.map((v) => v.id)} picked={by} onChange={(ids) => (setBy(ids), setAggs(aggs.filter((a) => !ids.includes(a.src))))} />
+      <div className="field-label">聚合變數</div>
+      {aggs.map((a, i) => (
+        <div className="form-row" key={i}>
+          <select aria-label="來源變數" value={a.src} onChange={(e) => patch(i, { src: e.target.value })}>
+            {candidates.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+          <select aria-label="統計量" value={a.fn} onChange={(e) => patch(i, { fn: e.target.value })}>
+            {AGG_FNS.filter((f) => store.variable(a.src)?.type === 'numeric' || f[0] === 'first' || f[0] === 'last').map((f) => (
+              <option key={f[0]} value={f[0]}>
+                {f[1]}
+              </option>
+            ))}
+          </select>
+          <input aria-label="新變數名稱" type="text" value={a.name} onChange={(e) => setAggs(aggs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          <button className="icon-btn danger" aria-label="移除" onClick={() => setAggs(aggs.filter((_, j) => j !== i))}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <div className="form-row">
+        <button onClick={add} disabled={!candidates.length}>
+          ＋ 新增聚合變數
+        </button>
+      </div>
+      <div className="form-row">
+        <label className="check">
+          <input type="checkbox" checked={count} onChange={(e) => setCount(e.target.checked)} />
+          各組的觀察值個數，變數名稱
+        </label>
+        <input aria-label="個數變數名稱" type="text" value={countName} disabled={!count} onChange={(e) => setCountName(e.target.value)} />
+      </div>
+      <div className="field-label">儲存方式</div>
+      <label className="check">
+        <input type="radio" name="agg-mode" checked={mode === 'add'} onChange={() => setMode('add')} />
+        把聚合變數加到目前的資料（每個觀察值帶入所屬組別的值）
+      </label>
+      <label className="check">
+        <input type="radio" name="agg-mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
+        以聚合後的資料取代目前的資料（每一組一列）
+      </label>
+      {error && <div className="field-error" role="alert">{error}</div>}
+      <p className="hint">計算時會套用篩選條件與使用者定義的遺漏值，不套用加權。分組變數的遺漏值自成一組。結果可以復原。</p>
+    </Modal>
+  );
+}
+
+// ---- 重新架構 -------------------------------------------------------------
+
+export function RestructureDialog(props: { onClose: () => void }) {
+  const store = useStore();
+  const all = store.ds.vars;
+  const ids = all.map((v) => v.id);
+  const nameOf = (id: string) => store.variable(id)?.name ?? '';
+  const [dir, setDir] = useState<'tolong' | 'towide'>('tolong');
+  const [stack, setStack] = useState<string[]>([]);
+  const [indexName, setIndexName] = useState(uniqueName('索引', all.map((v) => v.name)));
+  const [valueName, setValueName] = useState(uniqueName('數值', all.map((v) => v.name)));
+  const [dropMissing, setDropMissing] = useState(false);
+  const [idVars, setIdVars] = useState<string[]>([]);
+  const [index, setIndex] = useState('');
+  const [values, setValues] = useState<string[]>([]);
+  const [keepOthers, setKeepOthers] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    let err: string | null;
+    setError(null);
+    if (dir === 'tolong') {
+      if (stack.length < 2) return setError('請選擇至少 2 個要堆疊的變數');
+      setBusy(true);
+      err = await store.restructure({ op: 'tolong', stack: stack.map(nameOf), keep: ids.filter((id) => !stack.includes(id)).map(nameOf), indexName: indexName.trim(), valueName: valueName.trim(), dropMissing });
+    } else {
+      if (!idVars.length) return setError('請選擇至少一個識別變數');
+      if (!index) return setError('請選擇索引變數');
+      if (!values.length) return setError('請選擇至少一個要展開的變數');
+      setBusy(true);
+      const used = [...idVars, index, ...values];
+      err = await store.restructure({ op: 'towide', id: idVars.map(nameOf), index: nameOf(index), values: values.map(nameOf), keep: keepOthers ? ids.filter((id) => !used.includes(id)).map(nameOf) : [] });
+    }
+    setBusy(false);
+    if (err) setError(err);
+    else props.onClose();
+  };
+  return (
+    <Modal
+      title="重新架構"
+      wide
+      onClose={props.onClose}
+      footer={
+        <>
+          <button onClick={props.onClose}>取消</button>
+          <button className="primary" onClick={() => void save()} disabled={busy}>
+            {busy ? '轉換中…' : '確定'}
+          </button>
+        </>
+      }
+    >
+      <label className="check">
+        <input type="radio" name="rs-dir" checked={dir === 'tolong'} onChange={() => setDir('tolong')} />
+        寬格式轉長格式（把多個變數疊成一個變數，一個人變成多列）
+      </label>
+      <label className="check">
+        <input type="radio" name="rs-dir" checked={dir === 'towide'} onChange={() => setDir('towide')} />
+        長格式轉寬格式（把多列展開成多個變數，一個人只留一列）
+      </label>
+      {dir === 'tolong' ? (
+        <>
+          <p className="hint">例如前測、後測、追蹤三個變數，轉成「時間點」與「分數」兩個變數，每位學生變成三列。線性混合模型需要長格式。</p>
+          <div className="field-label">要堆疊的變數（依勾選順序）</div>
+          <CheckList ids={ids} picked={stack} onChange={setStack} />
+          <div className="form-row">
+            <label>
+              索引變數名稱
+              <input type="text" value={indexName} onChange={(e) => setIndexName(e.target.value)} />
+            </label>
+            <label>
+              數值變數名稱
+              <input type="text" value={valueName} onChange={(e) => setValueName(e.target.value)} />
+            </label>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={dropMissing} onChange={(e) => setDropMissing(e.target.checked)} />
+            數值為遺漏值的列不產生
+          </label>
+          <p className="hint">其餘變數會保留，每一列重複原本的值。索引變數為 1、2、3…，值標籤是原本的變數名稱。</p>
+        </>
+      ) : (
+        <>
+          <p className="hint">例如每位學生有三列（三個時間點），轉成一列，分數展開成「分數.1、分數.2、分數.3」三個變數。重複量數變異數分析與成對樣本 t 檢定需要寬格式。</p>
+          <div className="field-label">識別變數（相同的值視為同一個人）</div>
+          <CheckList ids={ids.filter((id) => id !== index && !values.includes(id))} picked={idVars} onChange={setIdVars} />
+          <div className="form-row">
+            <label>
+              索引變數（它的每個值各變成一組新變數）
+              <select value={index} onChange={(e) => setIndex(e.target.value)}>
+                <option value="">（請選擇）</option>
+                {all
+                  .filter((v) => !idVars.includes(v.id) && !values.includes(v.id))
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+          <div className="field-label">要展開的變數</div>
+          <CheckList ids={ids.filter((id) => id !== index && !idVars.includes(id))} picked={values} onChange={setValues} />
+          <label className="check">
+            <input type="checkbox" checked={keepOthers} onChange={(e) => setKeepOthers(e.target.checked)} />
+            保留其餘變數（取每個人第一列的值）
+          </label>
+        </>
+      )}
+      {error && <div className="field-error" role="alert">{error}</div>}
+      <p className="hint">轉換會取代目前的資料並解除篩選；只轉換通過篩選條件的觀察值。可按復原回到原本的資料。</p>
     </Modal>
   );
 }
