@@ -308,6 +308,7 @@ const EXTRA: Record<string, string> = {
   Test: '檢定', Score: '分數檢定', 'Likelihood ratio': '概似比檢定', 'No variables were entered or removed': '沒有變數被選入或移除',
   'Coefficients are similarities: larger values mean the clusters combined are more alike': '係數為相似性：數值愈大，表示合併的兩群愈相似',
   'Cluster Membership': '集群成員', Case: '觀察值',
+  'N is the sum of the case weights': 'N 為加權值的總和', 'SE difference': '差異的標準誤', Sum: '總和',
   'McNemar Exact Test': 'McNemar 精確檢定', 'Discordant pairs': '不一致的配對', 'Exact p (2-sided)': '精確顯著性（雙尾）', 'Binomial distribution used': '使用二項分配',
 };
 for (const [k, v] of Object.entries(EXTRA)) if (!Object.prototype.hasOwnProperty.call(EXACT, k)) EXACT[k] = v;

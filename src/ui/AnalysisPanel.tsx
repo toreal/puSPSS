@@ -12,6 +12,9 @@ import { MeasureBadge } from './Modal';
 
 type Pair = { i1: string | null; i2: string | null };
 
+/** 預設收合的選項分組 */
+const COLLAPSED = new Set(['外觀（圖表編輯器）', '座標軸刻度']);
+
 function firstImage(items: RItem[]): string | null {
   for (const it of items) {
     if (it.type === 'image') return it.svg;
@@ -265,7 +268,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
         {cur ? (
           <span className="cz-var" draggable onDragStart={(e) => startDrag(e, [cur], name)}>
             {v && <MeasureBadge measure={v.measure} />}
-            <span className="vn">{cur}</span>
+            <span className="vn" title={cur}>{cur}</span>
             <button className="icon-btn" aria-label={`移除 ${cur}`} onClick={() => removeFrom(slot, cur)}>
               ✕
             </button>
@@ -387,6 +390,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
               </div>
               <div className="canvas-grid">
                 {zone('panel', 'cz-panel', '面板')}
+                {zone('group', 'cz-group', '分組（圖例）')}
                 {zone('y', 'cz-y', curType === 'box' ? 'Y 軸（變數）' : 'Y 軸')}
                 <div className="cz-preview">
                   {preview ? (
@@ -395,7 +399,6 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                     <span className="cz-empty">{block.status === 'running' ? '繪圖中…' : (block.error?.message ?? block.message ?? '把左側的變數拖曳到 X 軸、Y 軸、分組或面板，圖表會即時更新')}</span>
                   )}
                 </div>
-                {zone('group', 'cz-group', '分組（圖例）')}
                 {zone('x', 'cz-x', curType === 'box' ? 'X 軸（分組，可不放）' : 'X 軸')}
               </div>
               {hint && (
@@ -480,16 +483,30 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
         </div>
         {groups.length > 0 && (
           <div className="apanel-opts">
-            {groups.map((g) => (
-              <fieldset className="optgroup" key={g}>
-                <legend>{g}</legend>
-                {def.options
-                  .filter((od) => od.group === g)
-                  .map((od) => (
-                    <OptionControl key={od.name} od={od} block={block} />
-                  ))}
-              </fieldset>
-            ))}
+            {groups.map((g) => {
+              const controls = def.options
+                .filter((od) => od.group === g && !(isBuilder && od.name === 'type'))
+                .map((od) => <OptionControl key={od.name} od={od} block={block} />);
+              // 不常用的外觀設定預設收合，對話框才不會太長；改過的設定數量顯示在標題上
+              if (COLLAPSED.has(g)) {
+                const changed = def.options.filter((od) => od.group === g && block.options.opts[od.name] !== undefined && JSON.stringify(block.options.opts[od.name]) !== JSON.stringify(od.default)).length;
+                return (
+                  <details className="optgroup collapsible" key={g}>
+                    <summary>
+                      {g}
+                      {changed > 0 && <span className="changed">已修改 {changed} 項</span>}
+                    </summary>
+                    {controls}
+                  </details>
+                );
+              }
+              return (
+                <fieldset className="optgroup" key={g}>
+                  <legend>{g}</legend>
+                  {controls}
+                </fieldset>
+              );
+            })}
           </div>
         )}
       </div>

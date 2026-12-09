@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "build:rlib": "node scripts/build-rlib.mjs",
     "test": "vitest run",
+    "test:fast": "vitest run tests/unit.test.ts tests/syntax.test.ts tests/syntax2.test.ts",
+    "test:r": "vitest run tests/spss.test.ts tests/validation.test.ts tests/cases.test.ts tests/extra.test.ts tests/extra2.test.ts tests/smoke.test.ts",
     "typecheck": "tsc --noEmit",
     "copy:webr": "node scripts/copy-webr.mjs",
     "predev": "node scripts/copy-webr.mjs",

@@ -525,3 +525,76 @@ describe('翻譯', () => {
     expect(tables([]).length).toBe(0);
   });
 });
+
+describe('小數加權：直接以加權值計算', () => {
+  // 把加權值 3 的觀察值拆成兩列各 1.5：小數加權的結果必須等於整數加權（重複資料列，由 jmv 計算）的結果
+  const base = classData(60, 11);
+  const w = base[0].values.map((_, i) => 1 + (i % 3));
+  const intData: TestVar[] = [...base, { name: 'w', values: w }];
+  const fracData: TestVar[] = [...base.map((v) => ({ ...v, values: v.values.flatMap((x, i) => (w[i] === 3 ? [x, x] : [x])) })), { name: 'w', values: w.flatMap((x) => (x === 3 ? [1.5, 1.5] : [x])) }];
+  const both = async (id: string, slots: AnalysisOptions['slots'], opts: AnalysisOptions['opts'] = {}) => {
+    await engine.sync({ ...payload(intData), weight: 'w' });
+    const a = ok(await run(id, slots, opts));
+    await engine.sync({ ...payload(fracData), weight: 'w' });
+    const b = ok(await run(id, slots, opts));
+    expect(a.warnings).toEqual([]);
+    expect(b.warnings).toEqual(['PU_WEIGHT_DIRECT']);
+    expect(b.n).toBeCloseTo(a.n, 8);
+    checkStrings(b.items, ['w']);
+    return { jmv: a, direct: b };
+  };
+  it('獨立樣本 t 檢定（Student 與 Welch）', async () => {
+    const r = await both('ttestIS', { vars: ['期末考'], group: ['性別'] }, { welchs: true });
+    const j = table(r.jmv, 'ttest'), d = table(r.direct, 'ttest');
+    for (const [jc, dc] of [['stat[stud]', 0], ['stat[welc]', 1]] as const) expect(num(d, dc, 't')).toBeCloseTo(num(j, 0, jc), TOL);
+    expect(num(d, 0, 'p')).toBeCloseTo(num(j, 0, 'p[stud]'), TOL);
+    expect(num(d, 1, 'df')).toBeCloseTo(num(j, 0, 'df[welc]'), TOL);
+  });
+  it('單一樣本與成對樣本 t 檢定', async () => {
+    const one = await both('ttestOneS', { vars: ['期中考'] }, { testValue: 60 });
+    expect(num(table(one.direct, 'ttest'), 0, 't')).toBeCloseTo(num(table(one.jmv, 'ttest'), 0, 'stat[stud]'), TOL);
+    expect(num(table(one.direct, 'ttest'), 0, 'df')).toBeCloseTo(num(table(one.jmv, 'ttest'), 0, 'df[stud]'), TOL);
+    const ps = await both('ttestPS', { pairs: [{ i1: '前測', i2: '後測' }] });
+    expect(num(table(ps.direct, 'ttest'), 0, 't')).toBeCloseTo(num(table(ps.jmv, 'ttest'), 0, 'stat[stud]'), TOL);
+  });
+  it('單因子變異數分析（Fisher 與 Welch）', async () => {
+    const r = await both('anovaOneW', { deps: ['期末考'], group: ['年級'] });
+    const j = table(r.jmv, 'anova'), d = table(r.direct, 'anova');
+    expect(num(d, 0, 'F')).toBeCloseTo(num(j, 0, 'F[welch]'), TOL);
+    expect(num(d, 1, 'F')).toBeCloseTo(num(j, 0, 'F[fisher]'), TOL);
+    expect(num(d, 0, 'df2')).toBeCloseTo(num(j, 0, 'df2[welch]'), TOL);
+    expect(num(d, 1, 'p')).toBeCloseTo(num(j, 0, 'p[fisher]'), TOL);
+  });
+  it('相關與線性迴歸', async () => {
+    const c = await both('corrMatrix', { vars: ['期中考', '期末考'] });
+    const jm = table(c.jmv, 'matrix');
+    const rj = jm.rows.flatMap((row) => row.map((x) => x.v)).filter((x): x is number => typeof x === 'number' && Math.abs(x) < 1 && Math.abs(x) > 0.05)[0];
+    expect(num(table(c.direct, 'matrix'), 0, 'r')).toBeCloseTo(rj, TOL);
+    const l = await both('linReg', { dep: ['期末考'], covs: ['期中考', '讀書時數'], factors: ['性別'], covs2: [], factors2: [] });
+    const cj = tables(l.jmv.items).find((t) => t.name === 'coef')!, cd = table(l.direct, 'coef');
+    // jmv 的係數表在類別變數前多一列標題（沒有數字）
+    const jr = cj.rows.map((_, i) => i).filter((i) => typeof cell(cj, i, 'est') === 'number');
+    expect(cd.rows.length).toBe(jr.length);
+    jr.forEach((r, i) => {
+      expect(num(cd, i, 'b')).toBeCloseTo(num(cj, r, 'est'), TOL);
+      expect(num(cd, i, 'se')).toBeCloseTo(num(cj, r, 'se'), TOL);
+    });
+    expect(num(table(l.direct, 'modelFit'), 0, 'r2')).toBeCloseTo(num(tables(l.jmv.items).find((t) => t.name === 'modelFit')!, 0, 'r2'), TOL);
+  });
+  it('描述性統計：個數為加權值的總和；分割檔案時每一組各自計算', async () => {
+    const r = await both('descriptives', { vars: ['期中考'], splitBy: [] });
+    const d = table(r.direct, 'descriptives');
+    const [m, sd, n] = await R('local({ x <- pu_column("期中考", "numeric"); w <- pu_column("w", "numeric"); ok <- !is.na(x); x <- rep(x[ok], times = round(w[ok] * 2)); c(mean(x), sqrt(sum((x - mean(x))^2) / 2 / (length(x) / 2 - 1)), length(x) / 2) })');
+    expect(num(d, 0, 'mean')).toBeCloseTo(m, TOL);
+    expect(num(d, 0, 'sd')).toBeCloseTo(sd, TOL);
+    expect(num(d, 0, 'n')).toBeCloseTo(n, TOL);
+    await engine.sync({ ...payload(fracData), weight: 'w', split: ['性別'] });
+    const sp = ok(await run('descriptives', { vars: ['期中考'], splitBy: [] }));
+    expect(sp.items.filter((it) => it.type === 'group').length).toBe(2);
+    // 沒有直接加權版本的分析仍四捨五入
+    await engine.sync({ ...payload(fracData), weight: 'w' });
+    const other = ok(await run('reliability', { vars: ['q1', 'q2', 'q3'], revItems: [] }));
+    expect(other.warnings).toContain('PU_WEIGHT_ROUNDED');
+    await engine.sync(payload(data));
+  });
+});

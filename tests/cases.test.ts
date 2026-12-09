@@ -60,18 +60,25 @@ describe('加權觀察值', () => {
     expect(ok(await run('contTables', { rows: ['性別'], cols: ['及格'], layers: [] })).n).toBe(4);
   });
 
-  it('加權值為遺漏值、0 或負數的觀察值不納入；非整數四捨五入並提示', async () => {
+  it('加權值為遺漏值、0 或負數的觀察值不納入；有小數時，有直接加權版本的分析以加權值計算，其餘四捨五入並提示', async () => {
     const vars: TestVar[] = [
       { name: 'y', values: [1, 2, 3, 4, 5] },
+      { name: 'z', values: [2, 1, 4, 3, 5] },
       { name: 'w', values: [2, 0, 3.6, null, -1] },
     ];
     await engine.sync({ ...payload(vars), weight: 'w' });
     const res = ok(await run('descriptives', { vars: ['y'], splitBy: [] }));
-    expect(res.n).toBe(6); // 2 + round(3.6)
+    expect(res.n).toBeCloseTo(5.6, 10);
     const t = table(res, 'descriptives');
-    expect(num(t, 0, 'y[n]')).toBe(6);
-    expect(num(t, 0, 'y[mean]')).toBeCloseTo((2 * 1 + 4 * 3) / 6, 10);
-    expect(res.warnings).toContain('PU_WEIGHT_ROUNDED');
+    expect(num(t, 0, 'n')).toBeCloseTo(5.6, 10);
+    expect(num(t, 0, 'mean')).toBeCloseTo((2 * 1 + 3.6 * 3) / 5.6, 10);
+    expect(res.warnings).toEqual(['PU_WEIGHT_DIRECT']);
+    // 信度分析沒有直接加權的版本：2 + round(3.6) = 6 個觀察值
+    const rel = await run('reliability', { vars: ['y', 'z'], revItems: [] });
+    if (rel.ok) {
+      expect(rel.n).toBe(6);
+      expect(rel.warnings).toContain('PU_WEIGHT_ROUNDED');
+    }
   });
 
   it('加權同時套用篩選；圖表也使用加權後的資料', async () => {

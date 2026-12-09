@@ -17,7 +17,13 @@ export class NodeWebREngine extends WebREngineBase {
     await this.webR.evalRVoid(
       `setwd('/home/web_user'); untar('/mnt/rlib.tar', tar = 'internal'); .libPaths(c('/home/web_user/rlib', .libPaths()))`,
     );
-    return fs.readFileSync(path.join(root, 'src', 'r', 'runtime.R'), 'utf8');
+    const dir = path.join(root, 'src', 'r');
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.R'))
+      .sort()
+      .map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))
+      .join('\n');
   }
 
   /** 直接執行 R 程式碼並取回字串（測試用：以 R 內建函數計算基準值） */

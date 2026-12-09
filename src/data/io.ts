@@ -207,7 +207,7 @@ export function datasetFromSav(sav: SavData, bytes?: Uint8Array): BuildResult {
 // ---- 專案檔 ---------------------------------------------------------------
 
 export const PROJECT_FORMAT = 'pustat-project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 export const PROJECT_EXT = '.pustat';
 
 export interface ProjectFile {
@@ -234,7 +234,7 @@ export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: 
     app,
     dataset: p.ds,
     filter: p.filter,
-    blocks: p.blocks.map((b) => (b.kind === 'analysis' ? { kind: b.kind, id: b.id, defId: b.defId, options: b.options, result: b.result, status: 'idle', error: b.error, captions: b.captions } : b)),
+    blocks: p.blocks.map((b) => (b.kind === 'analysis' ? { kind: b.kind, id: b.id, defId: b.defId, options: b.options, result: b.result, status: 'idle', error: b.error, captions: b.captions, ...(b.scope ? { scope: b.scope } : {}) } : b)),
     settings: p.settings,
     split: p.split ?? [],
     splitMode: p.splitMode ?? 'separate',
@@ -249,8 +249,36 @@ function migrate(raw: Record<string, unknown>): ProjectFile {
   const version = Number(raw.version);
   if (!Number.isInteger(version) || version < 1) throw new Error('專案檔的版本資訊不正確');
   if (version > PROJECT_VERSION) throw new Error(`這個專案檔是由較新版的程式儲存的（格式版本 ${version}），請更新程式後再開啟。`);
-  // version 1 為目前格式；日後的升級步驟：if (version < 2) { ... }
-  return raw as unknown as ProjectFile;
+  const f = raw as unknown as ProjectFile;
+  if (version < 2) {
+    // 格式版本 2：Cox 迴歸類別共變數的參照組預設改為最後一組（與 SPSS 相同）。
+    // 舊檔當時是以第一組為參照，明確寫回選項，重新計算後數字才不會改變。
+    f.blocks = (f.blocks ?? []).map((b) => (b.kind === 'analysis' && b.defId === 'survCox' && b.options?.opts && b.options.opts.ref === undefined ? { ...b, options: { ...b.options, opts: { ...b.options.opts, ref: 'first' } } } : b));
+  }
+  return f;
+}
+
+/**
+ * 舊版專案檔開啟後要提醒使用者的事：哪些結果重新計算後數字會與存檔時不同。
+ * 結果在開啟時維持存檔的樣子，資料或選項變動而重算時才會改變。
+ */
+export function projectNotices(text: string): string[] {
+  let raw: { version?: unknown; blocks?: { kind?: string; defId?: string }[] };
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const version = Number(raw.version);
+  const ids = new Set((raw.blocks ?? []).filter((b) => b.kind === 'analysis').map((b) => b.defId));
+  const out: string[] = [];
+  if (version < 2) {
+    if (ids.has('mixed')) out.push('線性混合模型：類別變數的參數估計改以最後一組為參照（與 SPSS 相同），AIC、BIC 改採 SPSS 的定義');
+    if (ids.has('survKM')) out.push('Kaplan-Meier：中位數改採 SPSS 的定義（累積存活機率第一次降到 0.5 以下的時間），並改列標準誤與以標準誤計算的信賴區間');
+    if (ids.has('survCox')) out.push('Cox 迴歸：新分析的參照組預設為最後一組；這個檔案裡原有的 Cox 迴歸已保留為第一組，數字不變');
+    if (ids.has('contTablesPaired')) out.push('McNemar 檢定：多列出精確檢定的 p 值');
+  }
+  return out;
 }
 
 export function parseProject(text: string): { ds: Dataset; filter: FilterState; blocks: Block[]; settings: Settings; split: string[]; splitMode: 'separate' | 'compare'; weight: string | null } {

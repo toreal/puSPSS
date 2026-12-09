@@ -5,6 +5,8 @@ import { ANALYSES, ANALYSIS_BY_ID, build, defaultOptions } from '../src/analyses
 import type { AnalysisOptions } from '../src/analyses/types';
 import { sampleDataset } from '../src/data/sample';
 import { Store, type AnalysisBlock } from '../src/data/store';
+import { parseProject, projectNotices, serializeProject } from '../src/data/io';
+import { complete, highlight } from '../src/syntax/editor';
 import { expandSyntax } from '../src/syntax/expand';
 import { PASTEABLE, spssSyntax } from '../src/syntax/paste';
 import { runSyntax } from '../src/syntax/run';
@@ -258,5 +260,60 @@ describe('貼上語法', () => {
     st.pasteSyntax('EXECUTE.');
     expect(st.takePendingSyntax()).toBe('FREQUENCIES VARIABLES=性別.\nEXECUTE.');
     expect(st.takePendingSyntax()).toBeNull();
+  });
+});
+
+describe('語法視窗的編輯輔助', () => {
+  it('上色的片段接起來等於原文；指令、子指令、註解、字串、數字各有類別', () => {
+    const src = "* 註解 FREQUENCIES.\nFREQUENCIES VARIABLES=性別 /BARCHART.\n\nRECODE q1 (1=5) ('a'=2) INTO r1.\n!m x = 3.\nDO IF (x >= 1.5).\n  COMPUTE y = 2.\nEND IF.";
+    const t = highlight(src);
+    expect(t.map((x) => x.text).join('')).toBe(src);
+    const of = (kind: string) => t.filter((x) => x.kind === kind).map((x) => x.text);
+    expect(of('comment')).toEqual(['* 註解 FREQUENCIES.']);
+    expect(of('command')).toEqual(['FREQUENCIES', 'RECODE', 'DO IF', 'COMPUTE', 'END IF']);
+    expect(of('sub')).toEqual(['/BARCHART']);
+    expect(of('string')).toEqual(["'a'"]);
+    expect(of('macro')).toEqual(['!m']);
+    expect(of('number')).toEqual(['1', '5', '2', '3', '1.5', '2']);
+    expect(highlight('').length).toBe(0);
+    // 變數名稱裡的數字（q1、r1）不算數字
+    expect(of('plain').join('')).toContain('q1');
+  });
+  it('自動完成：指令開頭提示指令，其餘提示變數與關鍵字', () => {
+    const names = VARS.map((v) => v.name);
+    expect(complete('FRE', 3, names)?.items[0]).toEqual({ text: 'FREQUENCIES', kind: 'command' });
+    const at = (t: string) => complete(t, t.length, names);
+    expect(at('FREQUENCIES VARIABLES=期')?.items.map((i) => i.text)).toEqual(['期中考', '期末考']);
+    expect(at('FREQUENCIES VARIABLES=性別.\nDES')?.items[0].text).toBe('DESCRIPTIVES');
+    expect(complete('T-TEST GR', 9, names)?.items.map((i) => i.text)).toContain('GROUPS');
+    expect(complete('FREQUENCIES ', 12, names)).toBeNull();
+    // 游標在字的中間時不提示
+    expect(complete('FREQ', 2, names)).toBeNull();
+  });
+});
+
+describe('專案檔版本', () => {
+  it('結果專用的設定存進專案檔；舊版的 Cox 迴歸保留第一組為參照，並提示會改變的分析', async () => {
+    const s = store();
+    await runSyntax('SPLIT FILE BY 性別.\nFREQUENCIES VARIABLES=年級.\nSPLIT FILE OFF.', s);
+    s.addAnalysisWith('survCox', { time: ['讀書時數'], status: ['及格'], factors: ['性別'] }, {});
+    s.addAnalysisWith('mixed', { dep: ['期末考'], cluster: ['地區'] }, {});
+    const text = serializeProject({ ds: s.ds, filter: s.filter, blocks: s.blocks, settings: s.settings, split: s.split, splitMode: s.splitMode, weight: s.weight }, 'test');
+    const p = parseProject(text);
+    expect((p.blocks[0] as AnalysisBlock).scope?.split).toEqual([s.varByName('性別')!.id]);
+    expect((p.blocks[1] as AnalysisBlock).options.opts.ref).toBe('last');
+    expect(projectNotices(text)).toEqual([]);
+    // 模擬格式版本 1 的檔案：沒有 ref 選項
+    const old = JSON.parse(text);
+    old.version = 1;
+    delete old.blocks[1].options.opts.ref;
+    const p1 = parseProject(JSON.stringify(old));
+    expect((p1.blocks[1] as AnalysisBlock).options.opts.ref).toBe('first');
+    const notes = projectNotices(JSON.stringify(old));
+    expect(notes.length).toBe(2);
+    expect(notes[0]).toContain('線性混合模型');
+    expect(notes[1]).toContain('Cox');
+    old.version = 99;
+    expect(() => parseProject(JSON.stringify(old))).toThrow(/較新版/);
   });
 });

@@ -83,6 +83,7 @@ export function friendlyError(original: string): FriendlyError {
 }
 
 const WARNINGS: [RegExp, string][] = [
+  [/PU_WEIGHT_DIRECT/, '加權變數含有非整數的值：這項分析改由本系統直接以加權值計算（與 SPSS 相同的定義：個數為加權值的總和），只列出主要的統計量，對話框的其他選項（圖表、事後比較、假設檢查等）不適用。'],
   [/PU_WEIGHT_ROUNDED/, '加權變數含有非整數的值。這項分析無法直接使用小數加權，已把每個觀察值的加權值四捨五入成整數（SPSS 會直接使用小數，結果可能略有不同）。'],
   [/PU_WEIGHT_CELLS/, '加權變數含有非整數的值，已把每個儲存格（類別組合）的加權次數加總後四捨五入，與 SPSS 交叉表的預設作法相同。'],
   [/PU_KM_MAXIT/, 'K 平均數在最大迭代次數內尚未收斂（集群中心仍在移動），可調高最大迭代次數。'],

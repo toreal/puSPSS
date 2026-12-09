@@ -317,7 +317,7 @@ describe('專案檔', () => {
   it('拒絕較新版本與非專案檔', () => {
     const ds: Dataset = { vars: [], cols: {}, nrow: 0 };
     const ok = JSON.parse(serializeProject({ ds, filter: { expr: '', enabled: false }, blocks: [], settings: DEFAULT_SETTINGS }, 't'));
-    expect(ok.version).toBe(1);
+    expect(ok.version).toBe(2);
     expect(() => parseProject(JSON.stringify({ ...ok, version: 99 }))).toThrow('較新版');
     expect(() => parseProject('{"a":1}')).toThrow('不是本系統的專案檔');
     expect(() => parseProject('xx')).toThrow('損毀');

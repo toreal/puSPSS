@@ -328,10 +328,14 @@ describe('小數加權', () => {
     // 次數分配只看一個變數：及格 = 0 的加權次數 32.7 → 33；及格 = 1 為 42.3 → 42
     expect(ok(await run('frequencies', { vars: ['及格'] })).n).toBe(75);
   });
-  it('用到連續變數的分析：逐筆四捨五入並提示', async () => {
+  it('用到連續變數的分析：有直接加權版本的以加權值計算，其餘逐筆四捨五入並提示', async () => {
     const res = ok(await run('descriptives', { vars: ['分數'], splitBy: [] }));
-    expect(res.warnings).toEqual(['PU_WEIGHT_ROUNDED']);
-    expect(res.n).toBe(12 + 14 + 14 + 20 + 7 + 8);
+    expect(res.warnings).toEqual(['PU_WEIGHT_DIRECT']);
+    const [sumw] = await R('sum(pu_column(.pu$weight, "numeric"))');
+    expect(res.n).toBeCloseTo(sumw, 8);
+    const np = ok(await run('anovaNP', { deps: ['分數'], group: ['性別'] }));
+    expect(np.warnings).toContain('PU_WEIGHT_ROUNDED');
+    expect(np.n).toBe(12 + 14 + 14 + 20 + 7 + 8);
     await engine.sync(payload(data));
   });
 });

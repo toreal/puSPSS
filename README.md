@@ -15,22 +15,25 @@
 | 分析對話框 | 變數可用拖曳、按兩下或箭頭按鈕放入欄位；測量尺度不符時說明原因；選項變更後結果即時重算 |
 | 資料編輯器 | 資料檢視（虛擬捲動、直接編輯、從 Excel 貼上、復原／重做、排序）；變數檢視（名稱、類型、測量尺度、標籤、值標籤、遺漏值、小數位數） |
 | 轉換 | 計算變數（含日期函數 YEAR／MONTH／DAY／WEEKDAY／DATEDIFF／DATE）、重新編碼、反向計分、篩選觀察值；計算與重新編碼以規則保存，資料變動時自動重算 |
-| 資料管理 | 合併檔案（新增觀察值：以變數名稱配對接在後面；新增變數：依索引鍵或列順序配對，支援多對一）、聚合（各組的平均數、總和、個數等，套用加權，加回目前資料或取代成一組一列）、重新架構（寬轉長可同時建立多個目標變數、長轉寬、轉置）、分割檔案（比較群組或依群組組織輸出，最多 3 個分組變數）、加權觀察值（次數加權，適用於只有彙總次數表的資料）；全部可復原，分割與加權設定存入專案檔 |
+| 資料管理 | 合併檔案（新增觀察值：以變數名稱配對接在後面；新增變數：依索引鍵或列順序配對，支援多對一）、聚合（各組的平均數、總和、個數等，套用加權，加回目前資料或取代成一組一列）、重新架構（寬轉長可同時建立多個目標變數、長轉寬、轉置）、分割檔案（比較群組或依群組組織輸出，最多 3 個分組變數）、加權觀察值（次數加權，適用於只有彙總次數表的資料；加權值有小數時，描述性統計、t 檢定、單因子變異數分析、相關、線性迴歸直接以加權值計算）；全部可復原，分割與加權設定存入專案檔 |
 | 分析（33 個對話框） | 選單依 SPSS「分析」選單的階層與用語排列。描述性統計、次數分配、交叉表（卡方獨立性）；單一樣本／獨立樣本／成對樣本 t 檢定、單因子變異數分析（事後比較：Tukey、Games-Howell、LSD、Bonferroni、Sidak、Scheffé、S-N-K、Duncan、Dunnett）；多因子變異數分析與共變數分析、多變量變異數分析、重複量數；線性混合模型（一或兩個隨機因子、隨機斜率、交互作用、重複量數的 CS／AR(1)／UN 共變數結構）；相關、偏相關；線性迴歸（含階層迴歸）、逐步迴歸（逐步、向前、向後；可先強迫進入一個區塊、候選變數可為類別變數）、二元／多項式／次序邏輯斯迴歸；對數線性模型；K 平均數集群（SPSS 的起始中心選法）、階層集群（七種集群方法、七種距離或相似性量數、群數凝聚過程、樹狀圖、成員表）、區別分析（逐步法、Box's M、Fisher 分類函數、交叉驗證）；探索性因素分析、主成分分析、驗證性因素分析、信度分析；卡方適合度、二項式、Kruskal-Wallis、Friedman、McNemar（含精確檢定；Mann-Whitney U 與 Wilcoxon 在 t 檢定對話框內）；Kaplan-Meier（成對比較、分層）、Cox 迴歸（逐步法、分層、時間相依共變數、參照組可選）。集群成員、預測組別等可存成新變數 |
 | 圖表 | 圖表建立器（圖庫選類型，把變數拖曳到畫布上的 X 軸、Y 軸、分組、面板，即時預覽）、直方圖（可分組、疊加常態曲線）、長條圖（集群、堆疊、平均數與誤差線）、折線圖、圓餅圖、盒鬚圖、散佈圖（可分組）、散佈圖矩陣、平均數圖、Q-Q 圖，以及分析附屬的殘差圖、陡坡圖、樹狀圖、存活曲線（R 繪製、SVG 輸出，預設灰階；獨立的圖表可在「外觀」改成彩色，並調整字級、字型、圖例、格線、數值標籤、座標軸範圍與刻度；可修改圖表標題、複製或另存 PNG／SVG） |
 | 結果 | APA 樣式表格、可複製到 Word、中文術語與解釋、R 語法顯示、匯出 HTML／Word（.docx）、可調整順序並插入文字 |
-| SPSS 語法 | 「檔案 → SPSS 語法」可貼上並執行常用指令的子集（FREQUENCIES、T-TEST、ONEWAY、REGRESSION、CROSSTABS、COMPUTE、RECODE、SPLIT FILE、WEIGHT、AGGREGATE 等 35 個指令），支援 DO IF、LOOP、DO REPEAT、巨集（DEFINE）與 TEMPORARY；分割、加權與篩選和 SPSS 一樣逐段生效；不支援的指令會指出是哪一行。分析對話框的「貼上語法」可把 32 種分析的設定轉成 SPSS 語法 |
+| SPSS 語法 | 「檔案 → SPSS 語法」可貼上並執行常用指令的子集（FREQUENCIES、T-TEST、ONEWAY、REGRESSION、CROSSTABS、COMPUTE、RECODE、SPLIT FILE、WEIGHT、AGGREGATE 等 35 個指令），支援 DO IF、LOOP、DO REPEAT、巨集（DEFINE）與 TEMPORARY；分割、加權與篩選和 SPSS 一樣逐段生效；不支援的指令會指出是哪一行。分析對話框的「貼上語法」可把 32 種分析的設定轉成 SPSS 語法。語法視窗有語法上色與自動完成，可開啟、儲存 .sps 檔，內容會記在瀏覽器裡 |
+| 離線使用 | 第一次連線使用後，程式與 R 執行環境存在瀏覽器裡（Service Worker），之後沒有網路也能開啟 |
 
 ## 架構
 
 ```
 src/
-  r/runtime.R        R 端：資料組裝（篩選、加權、分割）、呼叫 jmv、把結果表序列化成 JSON、ggplot2 圖表、.sav 讀寫；
-                     jmv 沒有的分析（逐步迴歸、事後比較、集群、區別、混合模型、存活分析）實作成 pu_an_<名稱>；
-                     聚合與重新架構（pu_data_op）
+  analyses/          分析定義：defs.ts 是入口（選單、組裝、R 語法），各類分析的定義在 defs/（basic、anova、regression、
+                     scale、custom、cluster、charts；共用的欄位型別與選項在 common.ts）
+  r/*.R              R 端，依檔名順序載入：00-core（資料組裝、篩選、加權、分割、呼叫 jmv、把結果序列化成 JSON）、
+                     10-charts（ggplot2 圖表）、20-sav（.sav 讀寫）、30-cluster、40-posthoc-regression、50-discriminant、
+                     60-mixed、70-survival（jmv 沒有的分析，實作成 pu_an_<名稱>）、80-dataops（聚合與重新架構）、
+                     90-weighted（小數加權時直接以加權值計算的分析）
   syntax/            SPSS 語法：巨集與 DO REPEAT 展開（expand.ts）、解析（spss.ts）、執行（run.ts）、從對話框產生語法（paste.ts）
   engine/            計算介面 (ComputeEngine)；webR 實作。改用伺服器端 R 只需換一個實作
-  analyses/defs.ts   宣告式的分析定義：變數欄位、選項、預設值 -> jmv 函數參數
   results/           表格排版（折疊列、數字格式、翻譯）、SVG 後處理、匯出
   data/              資料模型、算式、轉換、匯入匯出、專案檔、狀態管理
   ui/                React 介面
@@ -40,7 +43,7 @@ tests/               自動化測試
 ```
 
 前端不做任何統計計算。新增一種分析只需在 `src/analyses/defs.ts` 加一份定義（必要時在 `src/results/i18n.ts` 補翻譯），不必修改核心程式。
-jmv 沒有的分析在定義加上 `pkg: 'pu'`，並在 `runtime.R` 寫一個 `pu_an_<fn>(data, ...)`，回傳與 jmv 結果相同結構的表格與圖表。
+jmv 沒有的分析在定義加上 `pkg: 'pu'`，並在 `src/r/` 寫一個 `pu_an_<fn>(data, ...)`，回傳與 jmv 結果相同結構的表格與圖表。
 
 篩選、加權與分割檔案都在 R 端的同一處（`pu_rows`、`pu_each`）套用，所以對每個分析與圖表一律有效：
 加權是把每一列依加權值重複（次數加權；加權值不是整數時，只用到類別變數的分析先加總各儲存格再四捨五入）；
@@ -74,7 +77,7 @@ node scripts/build-rlib.mjs --fresh   # 重新從 repo.r-wasm.org 下載（升�
 
 ## 驗證
 
-`npm test` 目前 331 個測試：
+`npm test` 目前 339 個測試（全部約 6 分鐘；`npm run test:fast` 只跑不需要 R 的部分，約 1 秒；`npm run test:r` 跑需要 R 的部分）：
 
 - `tests/spss.test.ts`：**SPSS 基準比對**。以公開的 hsb2 資料集（200 人）對照 UCLA Statistical Consulting 網頁刊出的 SPSS 輸出，
   共 13 項（單一樣本／成對／獨立樣本 t 檢定、Mann-Whitney U、相關、線性迴歸、二元 Logistic 迴歸、卡方獨立性與適合度、
@@ -93,7 +96,7 @@ node scripts/build-rlib.mjs --fresh   # 重新從 repo.r-wasm.org 下載（升�
   交叉驗證對照 `MASS::lda(CV = TRUE)`）、混合模型（`lmerTest::lmer`、`nlme::gls` 的 CS／AR(1)／UN）、
   KM 成對比較與分層（`survdiff`）、中位數標準誤的手算例子、Cox 的逐步法／分層／時間相依（`coxph`）、
   階層集群的相似性量數與組內連結、聚合加權、多組寬轉長、轉置、McNemar 精確檢定（`binom.test`）、
-  圖表外觀設定、個別結果專用的分割／加權／篩選。除 Box's M 外都還沒有對照 SPSS 的實際輸出。
+  圖表外觀設定、個別結果專用的分割／加權／篩選、小數加權（把加權值 3 的資料列拆成兩列各 1.5，結果必須等於整數加權時 jmv 的結果）。除 Box's M 外都還沒有對照 SPSS 的實際輸出。
 - `tests/syntax.test.ts`、`tests/syntax2.test.ts`：SPSS 語法的解析與執行（DO IF、LOOP、DO REPEAT、巨集、TEMPORARY、
   逐段生效的設定、資料管理指令）、「貼上語法」產生的語法能被讀回成相同的分析與變數、分割模式、統計引擎重試（不需要 R）。
 - `tests/smoke.test.ts`：每個分析定義以預設選項與全部選項開啟各跑一次。

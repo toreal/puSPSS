@@ -1,6 +1,11 @@
 // 瀏覽器內的計算引擎：webR + 自帶的 R 套件庫（public/rlib/）。
 import { WebR } from 'webr';
-import runtimeSource from '../r/runtime.R?raw';
+// R 端的程式依主題拆成多個檔案，依檔名順序接成一份
+const runtimeParts = import.meta.glob('../r/*.R', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const runtimeSource = Object.keys(runtimeParts)
+  .sort()
+  .map((k) => runtimeParts[k])
+  .join('\n');
 import type { ProgressEvent } from './types';
 import { WebREngineBase } from './webr-core';
 

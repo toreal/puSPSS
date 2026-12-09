@@ -6,6 +6,7 @@ import {
   download,
   packProject,
   parseProject,
+  projectNotices,
   readWorkbook,
   serializeProject,
   toDelimited,
@@ -19,6 +20,7 @@ import { describeTransform } from '../data/transforms';
 import { AnalysisPanel } from './AnalysisPanel';
 import { DataGrid } from './DataGrid';
 import { AggregateDialog, MergeDialog, RestructureDialog, SplitDialog, WeightDialog } from './dataDialogs';
+import { Modal } from './Modal';
 import { SyntaxDialog } from './SyntaxDialog';
 import { ComputeDialog, FilterDialog, ImportDialog, RecodeDialog, ReverseDialog, SortDialog, type ImportSource } from './dialogs';
 import { useKey, useStore } from './hooks';
@@ -41,6 +43,7 @@ type Dialog =
   | { kind: 'filter' }
   | { kind: 'sort' }
   | { kind: 'about' }
+  | { kind: 'notice'; lines: string[] }
   | null;
 
 type MergeMode = 'cases' | 'vars';
@@ -173,8 +176,11 @@ export function App() {
     const bytes = new Uint8Array(await file.arrayBuffer());
     try {
       if (ext === 'pustat') {
-        store.loadProject(parseProject(await unpackProject(bytes)), baseName(file.name));
+        const text = await unpackProject(bytes);
+        store.loadProject(parseProject(text), baseName(file.name));
         setTab('data');
+        const notices = projectNotices(text);
+        if (notices.length) setDialog({ kind: 'notice', lines: notices });
       } else if (ext === 'sav') {
         if (!store.engineRef || es.state !== 'ready') return store.notify('讀取 .sav 需要統計引擎，請等引擎載入完成後再試一次。', 'error');
         setBusy('讀取 SPSS 檔案…');
@@ -565,6 +571,17 @@ export function App() {
       {dialog?.kind === 'reverse' && <ReverseDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'filter' && <FilterDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'sort' && <SortDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'notice' && (
+        <Modal title="這個專案檔是舊版儲存的" onClose={() => setDialog(null)} footer={<button className="primary" onClick={() => setDialog(null)}>知道了</button>}>
+          <p>結果目前維持存檔時的樣子。之後資料或選項變動而重新計算時，下列分析的數字或表格會與原本不同：</p>
+          <ul>
+            {dialog.lines.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+          <p className="hint">詳細說明見「與 SPSS 的差異清單」。重新儲存後，這個提示不會再出現。</p>
+        </Modal>
+      )}
       {dialog?.kind === 'about' && <About onClose={() => setDialog(null)} />}
 
       {busy && (

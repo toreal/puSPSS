@@ -9,3 +9,26 @@ import { App } from './ui/App';
 
 createRoot(document.getElementById('root')!).render(<App />);
 void store.attachEngine(() => new BrowserWebREngine());
+
+// 離線支援：正式版註冊 Service Worker，把程式與 R 執行環境存在瀏覽器裡（開發模式不註冊，以免快取到舊的程式）
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register(new URL('sw.js', document.baseURI))
+      .then(() => navigator.serviceWorker.ready)
+      // 統計引擎啟動後再預存其餘檔案，不與啟動搶頻寬
+      .then((reg) => {
+        const go = () => {
+          if (store.engineStatus.state !== 'ready') return false;
+          reg.active?.postMessage({ type: 'precache' });
+          return true;
+        };
+        if (!go()) {
+          const stop = store.subscribe(() => {
+            if (go()) stop();
+          });
+        }
+      })
+      .catch(() => undefined);
+  });
+}
