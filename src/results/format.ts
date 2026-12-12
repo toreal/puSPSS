@@ -2,6 +2,7 @@
 // 這裡只做排版：折疊列、數字格式、翻譯；不做任何統計計算。
 import type { RCell, RColumn, RTable } from '../engine/types';
 import { termLang, tr, type TermLang } from './i18n';
+import { termId } from '../help/glossary';
 import { tx } from '../i18n';
 
 export interface FormatSettings {
@@ -20,6 +21,8 @@ export interface HeadCell {
   text: string;
   colSpan: number;
   align: 'left' | 'right' | 'center';
+  /** 可以點開的名詞解釋（glossary 的 id） */
+  term?: string;
 }
 
 export interface BodyCell {
@@ -28,16 +31,22 @@ export interface BodyCell {
   /** 註腳代號，例如 a、b */
   sup?: string;
   indent?: boolean;
+  /** 可以點開的名詞解釋（glossary 的 id） */
+  term?: string;
 }
 
 export interface DisplayTable {
   title: string;
+  /** 表格標題可以點開的名詞解釋 */
+  titleTerm?: string;
   head: HeadCell[][];
   body: BodyCell[][];
   /** 每一列是否為一組的第一列（APA 表格不畫線，僅加大間距） */
   groupStart: boolean[];
   notes: string[];
 }
+
+const withTerm = (id: string | undefined) => (id ? { term: id } : {});
 
 function stripLeadingZero(s: string): string {
   return s.replace(/^(-?)0\./, '$1.');
@@ -121,11 +130,11 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
       const sup = f.first.superTitle ? term(f.first.superTitle) : '';
       const last = row[row.length - 1];
       if (last && sup && last.text === sup) last.colSpan++;
-      else row.push({ text: sup, colSpan: 1, align: 'center' });
+      else row.push({ text: sup, colSpan: 1, align: 'center', ...withTerm(termId(f.first.superTitle)) });
     }
     head.push(row);
   }
-  head.push(folded.map((f) => ({ text: term(f.first.title), colSpan: 1, align: isText(f) ? 'left' : 'right' })));
+  head.push(folded.map((f) => ({ text: term(f.first.title), colSpan: 1, align: isText(f) ? 'left' : 'right', ...withTerm(termId(f.first.title, f.first.superTitle)) })));
 
   // 3. 表身
   const notes: string[] = [];
@@ -180,6 +189,8 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
         }
         const bc: BodyCell = { text, align: typeof v === 'number' ? 'right' : align };
         if (c.cell.fn?.length) bc.sup = c.cell.fn.map((n) => noteIndex(tr(plainText(n), st.termLang))).join(',');
+        // 列標籤裡的統計名詞（例如 Student's t）；單一字母可能是變數名稱，不當成名詞
+        if (c.col.type === 'text' && typeof v === 'string' && v.length > 2 && termId(v)) bc.term = termId(v);
         if (c.cell.f && c.cell.f & 8) bc.indent = true;
         if (c.cell.f && c.cell.f & 1) begins = true;
         out.push(bc);
@@ -194,6 +205,7 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
   const general = t.notes.map((n) => sanitizeHtml(tr(n, st.termLang)));
   return {
     title: term(t.title),
+    ...(termId(t.title) ? { titleTerm: termId(t.title) } : {}),
     head,
     body,
     groupStart,

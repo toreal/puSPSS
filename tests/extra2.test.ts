@@ -7,6 +7,9 @@ import { ANALYSIS_BY_ID, build, defaultOptions } from '../src/analyses/defs';
 import type { AnalysisOptions } from '../src/analyses/types';
 import type { RItem, RunResult } from '../src/engine/types';
 import { hasTranslation } from '../src/results/i18n';
+import { INTERPRETED, interpret } from '../src/help/interpret';
+import { termId } from '../src/help/glossary';
+import { setLang } from '../src/i18n';
 import { NodeWebREngine } from './node-engine';
 import { cell, classData, images, num, payload, plots3d, table, tables, type TestVar } from './helpers';
 
@@ -639,5 +642,69 @@ describe('3D 散佈圖', () => {
     expect(few.ok).toBe(false);
     if (!few.ok) expect(few.error).toMatch(/PU_FEWDATA/);
     await engine.sync(payload(data));
+  });
+});
+
+describe('依結果產生的解讀（以 jmv 實際輸出的表格）', () => {
+  const ctx = { label: (s: string) => s, term: (s: string) => s };
+  async function reading(id: string, slots: AnalysisOptions['slots'], opts: AnalysisOptions['opts'] = {}) {
+    const def = ANALYSIS_BY_ID[id];
+    const o = defaultOptions(def);
+    Object.assign(o.slots, slots);
+    Object.assign(o.opts, opts);
+    const res = ok(await run(id, slots, opts));
+    setLang('en');
+    try {
+      return { res, lines: interpret(id, res.items, o, ctx).flatMap((r) => r.lines) };
+    } finally {
+      setLang('zh');
+    }
+  }
+  const has = (lines: string[], re: RegExp) => lines.some((l) => re.test(l));
+
+  it('每一種有解讀規則的分析都讀得到 jmv 的欄位', async () => {
+    const cases: Record<string, [AnalysisOptions['slots'], AnalysisOptions['opts'], RegExp[]]> = {
+      ttestOneS: [{ vars: ['期中考'] }, { testValue: 60, norm: true }, [/^Result: t\(112\) = 7\.98, p < \.001/, /significantly higher than the test value 60/, /Cohen's d = 0\.75/, /Shapiro-Wilk test is not significant/]],
+      ttestIS: [{ vars: ['期中考'], group: ['性別'] }, { norm: true }, [/Levene's test is not significant \(F\(1, 111\) = 0\.24, p = \.623\)/, /^Result: t\(111\) = −1\.69, p = \.095/, /the means of 女 \(M = 68\.70\) and 男 \(M = 65\.59\) do not differ/, /Cohen's d = −0\.32, a small effect/]],
+      ttestPS: [{ pairs: [{ i1: '前測', i2: '後測' }] }, { norm: true }, [/^Result: t\(119\) = −5\.29, p < \.001/, /The mean of 後測 \(M = 54\.53\) is significantly higher than the mean of 前測 \(M = 50\.94\)/, /Shapiro-Wilk test is not significant/]],
+      anovaOneW: [{ deps: ['期末考'], group: ['及格'] }, { phMethod: 'gamesHowell', norm: true }, [/read the Fisher's row/, /^Result: F\(1, 113\) = 287\.05, p < \.001/, /Highest mean: 及格 \(M = 78\.25\); lowest mean: 不及格 \(M = 58\.94\)/, /Post hoc tests \(Games-Howell\): significant differences between 不及格 – 及格/, /Shapiro-Wilk/]],
+      anova: [{ dep: ['期末考'], factors: ['性別', '地區'] }, {}, [/^Effect of 性別: F\(1, 109\) = 0\.06, p = \.806, ηp² = \.001 — not statistically significant/, /^Effect of 性別 × 地區: /]],
+      corrMatrix: [{ vars: ['期中考', '期末考', '讀書時數'] }, {}, [/^期中考 and 期末考: r\(106\) = \.68, p < \.001 — a strong positive correlation, statistically significant/, /^期末考 and 讀書時數: /]],
+      contTables: [{ rows: ['性別'], cols: ['及格'] }, { exp: true, fisher: true }, [/^Result: χ²\(1, N = 120\) = 0\.27, p = \.604/, /No significant association between 性別 and 及格/, /0 of 4 cells have an expected count below 5/, /Fisher's exact test: p = \.712/, /Cramér's V = \.05, a negligible effect/]],
+      linReg: [{ dep: ['期末考'], covs: ['期中考', '讀書時數'], factors: ['性別'] }, { collin: true, durbin: true, norm: true }, [/explains 65\.1% of the variance in 期末考 \(R² = \.65\)/, /F\(3, 104\) = 64\.69, p < \.001 — significant/, /^讀書時數: B = 2\.13, t = 7\.17, p < \.001 — significant\. A one-unit increase in 讀書時數 goes with an increase of 2\.13 in 期末考/, /^性別 \(.*\): B = /, /讀書時數 has the strongest effect \(β = \.48\)/, /every VIF is below 5/, /Durbin-Watson = 2\.14, close to 2/, /residuals can be treated as normal \(|Residuals: /]],
+    };
+    expect(Object.keys(cases).sort()).toEqual([...INTERPRETED].sort());
+    for (const [id, [slots, opts, want]] of Object.entries(cases)) {
+      const { lines } = await reading(id, slots, opts);
+      for (const re of want) expect(has(lines, re), `${id}: ${re}\n${lines.join('\n')}`).toBe(true);
+      expect(lines.filter((l) => /\{\d+\}|NaN|undefined/.test(l)), id).toEqual([]);
+    }
+  });
+
+  it('只勾選等級相關時改讀 Spearman 或 Kendall；階層迴歸說明加入區塊後的改善', async () => {
+    const rho = await reading('corrMatrix', { vars: ['期中考', '期末考'] }, { pearson: false, spearman: true });
+    expect(rho.lines[0]).toMatch(/^期中考 and 期末考: ρ = \.69, p < \.001 — a strong positive correlation/);
+    const tau = await reading('corrMatrix', { vars: ['期中考', '期末考'] }, { pearson: false, kendall: true });
+    expect(tau.lines[0]).toMatch(/^期中考 and 期末考: τ = \.\d\d, p < \.001 — a .* positive correlation/);
+    const h = await reading('linReg', { dep: ['期末考'], covs: ['期中考'], covs2: ['讀書時數'] });
+    expect(has(h.lines, /Model 1 compared with model 2: ΔR² = \.176, p < \.001 — the added predictors significantly improve/)).toBe(true);
+    expect(has(h.lines, /explains 64\.5% of the variance/)).toBe(true);
+    expect(has(h.lines, /^讀書時數: B = 2\.14/)).toBe(true);
+  });
+
+  it('分割檔案時不做自動解讀；表格裡的名詞對得上名詞解釋', async () => {
+    const res = ok(await run('ttestIS', { vars: ['期中考'], group: ['性別'] }));
+    const titles = tables(res.items).flatMap((t) => [t.title, ...t.columns.map((c) => c.title)]);
+    for (const s of ["Homogeneity of Variances Test (Levene's)", 'p', 'df', 'Statistic', 'Mean difference', 'SE difference', 'Effect Size', 'Mean', 'SD', 'SE', 'N']) {
+      expect(titles, s).toContain(s);
+      expect(termId(s), s).toBeTruthy();
+    }
+    await engine.sync({ ...payload(classData()), split: ['地區'] });
+    const split = await reading('ttestIS', { vars: ['期中考'], group: ['性別'] });
+    expect(split.lines).toEqual([expect.stringMatching(/Split File is on/)]);
+    await engine.sync({ ...payload(classData()), split: ['地區'], splitMode: 'compare' });
+    const compare = await reading('ttestIS', { vars: ['期中考'], group: ['性別'] });
+    expect(compare.lines).toEqual([expect.stringMatching(/Split File is on/)]);
+    await engine.sync(payload(classData()));
   });
 });

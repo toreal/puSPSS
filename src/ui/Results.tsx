@@ -11,6 +11,9 @@ import { tr } from '../results/i18n';
 import { fixSvg, svgDataUrl, svgToPng } from '../results/svg';
 import { useStore } from './hooks';
 import { Plot3DView } from './Plot3DView';
+import { Term } from './Help';
+import { interpret } from '../help/interpret';
+import type { AnalysisDef } from '../analyses/types';
 import { enTitle, getLang, tx } from '../i18n';
 
 async function copyRich(html: string, text: string): Promise<boolean> {
@@ -62,13 +65,13 @@ const TableView = memo(function TableView({ table, st, labels }: { table: RTable
         </button>
       </div>
       <table className="apa">
-        {d.title && <caption>{d.title}</caption>}
+        {d.title && <caption>{d.titleTerm ? <Term id={d.titleTerm}>{d.title}</Term> : d.title}</caption>}
         <thead>
           {d.head.map((row, i) => (
             <tr key={i} className={i < d.head.length - 1 ? 'super' : ''}>
               {row.map((h, j) => (
                 <th key={j} colSpan={h.colSpan} style={{ textAlign: h.align }} className={h.text && i < d.head.length - 1 ? 'spanned' : ''} scope="col">
-                  {h.text}
+                  {h.term ? <Term id={h.term}>{h.text}</Term> : h.text}
                 </th>
               ))}
             </tr>
@@ -79,7 +82,7 @@ const TableView = memo(function TableView({ table, st, labels }: { table: RTable
             <tr key={i} className={d.groupStart[i] ? 'group-start' : ''}>
               {row.map((c, j) => (
                 <td key={j} style={{ textAlign: c.align }} className={c.indent ? 'indent' : ''}>
-                  {c.text}
+                  {c.term ? <Term id={c.term}>{c.text}</Term> : c.text}
                   {c.sup && <sup>{c.sup}</sup>}
                 </td>
               ))}
@@ -197,6 +200,40 @@ function Items({ items, st, labels, depth, name, blockId, captions }: { items: R
   );
 }
 
+/** 依實際結果產生的解讀（目前涵蓋 t 檢定、變異數分析、相關、卡方、線性迴歸） */
+function ReadingBox({ def, block, st, labels }: { def: AnalysisDef; block: AnalysisBlock; st: Settings; labels: Record<string, string> }) {
+  const lang = getLang();
+  const items = block.result?.ok ? block.result.items : null;
+  const readings = useMemo(
+    () =>
+      items
+        ? interpret(def.id, items, block.options, {
+            label: (s) => (st.showLabels && labels[s] ? labels[s] : s),
+            term: (s) => tr(s, st.termLang),
+          })
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 切換介面語言時解讀要重新產生
+    [def.id, items, block.options, st.showLabels, st.termLang, labels, lang],
+  );
+  if (!readings.length) return null;
+  return (
+    <section className="rread" aria-label={tx('How to read this result')}>
+      <h4>📖 {tx('How to read this result')}</h4>
+      {readings.map((r, i) => (
+        <div key={i}>
+          {r.head && readings.length > 1 && <h5>{r.head}</h5>}
+          <ul>
+            {r.lines.map((l, j) => (
+              <li key={j}>{l}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p className="hint">{tx('This reading is generated automatically from the numbers above, using the conventional .05 significance level. Check it against the tables and what you have learned in class.')}</p>
+    </section>
+  );
+}
+
 function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: number; count: number }) {
   const store = useStore();
   const def = ANALYSIS_BY_ID[block.defId];
@@ -294,6 +331,7 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
           ))}
         </>
       )}
+      {st.showExplain && res?.ok && block.status !== 'incomplete' && <ReadingBox def={def} block={block} st={st} labels={labels} />}
       {syntax && (
         <div className="rsyntax" onClick={(e) => e.stopPropagation()}>
           <div className="rtools static">

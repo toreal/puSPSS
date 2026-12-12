@@ -24,6 +24,7 @@ import { Modal } from './Modal';
 import { SyntaxDialog } from './SyntaxDialog';
 import { ComputeDialog, FilterDialog, ImportDialog, RecodeDialog, ReverseDialog, SortDialog, type ImportSource } from './dialogs';
 import { useKey, useStore } from './hooks';
+import { ChooserDialog, GlossaryDialog } from './Help';
 import { Results } from './Results';
 import { VariableView } from './VariableView';
 import { LANGS, enTitle, getLang, setLang, tx, type Lang } from '../i18n';
@@ -44,6 +45,8 @@ type Dialog =
   | { kind: 'filter' }
   | { kind: 'sort' }
   | { kind: 'about' }
+  | { kind: 'chooser' }
+  | { kind: 'glossary' }
   | { kind: 'notice'; lines: string[] }
   | null;
 
@@ -309,8 +312,6 @@ export function App() {
         { label: tx('Export Data as TSV'), onClick: () => void exportData('tsv'), disabled: !hasData },
         { label: tx('Export Data as Excel (.xlsx)'), onClick: () => void exportData('xlsx'), disabled: !hasData },
         { label: tx('Export Data as SPSS (.sav)'), onClick: () => void exportData('sav'), disabled: !hasData },
-        { label: '', separator: true },
-        { label: tx('About This App'), onClick: () => setDialog({ kind: 'about' }) },
       ],
     },
     {
@@ -370,6 +371,15 @@ export function App() {
       items: ANALYZE_GROUPS.map((g): MenuItem => ({ label: tx(g), children: ANALYSES.filter((d) => d.menu === g).map(analysisItem) })),
     },
     { label: tx(CHART_MENU), items: ANALYSES.filter((d) => d.menu === CHART_MENU).map(analysisItem) },
+    {
+      label: tx('Help'),
+      items: [
+        { label: tx('Which Analysis Should I Use?…'), onClick: () => setDialog({ kind: 'chooser' }) },
+        { label: tx('Glossary of Statistical Terms…'), onClick: () => setDialog({ kind: 'glossary' }) },
+        { label: '', separator: true },
+        { label: tx('About This App'), onClick: () => setDialog({ kind: 'about' }) },
+      ],
+    },
   ];
 
   const startDrag = (e: React.MouseEvent) => {
@@ -594,6 +604,8 @@ export function App() {
         </Modal>
       )}
       {dialog?.kind === 'about' && <About onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'chooser' && <ChooserDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'glossary' && <GlossaryDialog onClose={() => setDialog(null)} />}
 
       {busy && (
         <div className="busy" role="status">
