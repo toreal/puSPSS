@@ -10,6 +10,8 @@ import { imageCaption, tableToHtml, tableToText, toDisplay } from '../results/fo
 import { tr } from '../results/i18n';
 import { fixSvg, svgDataUrl, svgToPng } from '../results/svg';
 import { useStore } from './hooks';
+import { Plot3DView } from './Plot3DView';
+import { enTitle, getLang, tx } from '../i18n';
 
 async function copyRich(html: string, text: string): Promise<boolean> {
   try {
@@ -43,7 +45,9 @@ async function copyRich(html: string, text: string): Promise<boolean> {
 
 const TableView = memo(function TableView({ table, st, labels }: { table: RTable; st: Settings; labels: Record<string, string> }) {
   const store = useStore();
-  const d = useMemo(() => toDisplay(table, st, labels), [table, st, labels]);
+  const lang = getLang();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 切換介面語言時表格文字要重新產生
+  const d = useMemo(() => toDisplay(table, st, labels), [table, st, labels, lang]);
   return (
     <figure className="rtable">
       <div className="rtools">
@@ -51,10 +55,10 @@ const TableView = memo(function TableView({ table, st, labels }: { table: RTable
           onClick={async (e) => {
             e.stopPropagation();
             const ok = await copyRich(tableToHtml(d), tableToText(d));
-            store.notify(ok ? '已複製表格，可直接貼到 Word（保留表格格式）。' : '瀏覽器不允許複製，請改用匯出功能。', ok ? 'info' : 'error');
+            store.notify(ok ? tx('Table copied. You can paste it straight into Word (table formatting is kept).') : tx('The browser did not allow copying. Please use Export instead.'), ok ? 'info' : 'error');
           }}
         >
-          複製表格
+          {tx('Copy table')}
         </button>
       </div>
       <table className="apa">
@@ -113,13 +117,13 @@ function ImageView({ image, st, labels, name, blockId, captions }: { image: RIma
             try {
               const png = await svgToPng(image.svg, image.width, image.height);
               await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-              store.notify('已複製圖表，可直接貼到 Word。');
+              store.notify(tx('Chart copied. You can paste it straight into Word.'));
             } catch {
-              store.notify('瀏覽器不允許複製圖片，請改用「另存 PNG」。', 'error');
+              store.notify(tx('The browser did not allow copying images. Please use “Save as PNG” instead.'), 'error');
             }
           }}
         >
-          複製圖表
+          {tx('Copy chart')}
         </button>
         <button
           onClick={async (e) => {
@@ -127,7 +131,7 @@ function ImageView({ image, st, labels, name, blockId, captions }: { image: RIma
             download(await svgToPng(image.svg, image.width, image.height, 3), `${base}.png`, 'image/png');
           }}
         >
-          另存 PNG
+          {tx('Save as PNG')}
         </button>
         <button
           onClick={(e) => {
@@ -135,13 +139,13 @@ function ImageView({ image, st, labels, name, blockId, captions }: { image: RIma
             download(fixSvg(image.svg), `${base}.svg`, 'image/svg+xml');
           }}
         >
-          另存 SVG
+          {tx('Save as SVG')}
         </button>
       </div>
       {editing ? (
         <input
           className="caption-edit"
-          aria-label="圖表標題"
+          aria-label={tx('Chart title')}
           autoFocus
           defaultValue={title}
           onClick={(e) => e.stopPropagation()}
@@ -156,17 +160,17 @@ function ImageView({ image, st, labels, name, blockId, captions }: { image: RIma
           className={title ? 'editable' : 'editable empty'}
           role="button"
           tabIndex={0}
-          title="按一下修改圖表標題（清空可恢復原標題）"
+          title={tx('Click to edit the chart title (clear it to restore the original title)')}
           onClick={(e) => {
             e.stopPropagation();
             setEditing(true);
           }}
           onKeyDown={(e) => e.key === 'Enter' && setEditing(true)}
         >
-          {title || '加上圖表標題…'}
+          {title || tx('Add a chart title…')}
         </figcaption>
       )}
-      <img src={svgDataUrl(image.svg)} width={image.width} height={image.height} alt={`${name}${title ? '：' + title : ''}`} />
+      <img src={svgDataUrl(image.svg)} width={image.width} height={image.height} alt={`${name}${title ? tx(': ') + title : ''}`} />
     </figure>
   );
 }
@@ -177,6 +181,7 @@ function Items({ items, st, labels, depth, name, blockId, captions }: { items: R
       {items.map((it, i) => {
         if (it.type === 'table') return <TableView key={i} table={it} st={st} labels={labels} />;
         if (it.type === 'image') return <ImageView key={i} image={it} st={st} labels={labels} name={name} blockId={blockId} captions={captions} />;
+        if (it.type === 'plot3d') return <Plot3DView key={i} item={it} name={name} />;
         if (it.type === 'group')
           return (
             <div className="rgroup" key={i}>
@@ -207,49 +212,49 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
     <article
       className={`rcard${active ? ' active' : ''}${busy ? ' busy' : ''}`}
       onClick={() => store.setActive(block.id)}
-      aria-label={`${def.title} 結果`}
+      aria-label={tx('{0} results', tx(def.title))}
       aria-busy={busy}
     >
       <header className="rcard-head">
         <h3>
-          {def.title} <span className="en">{def.titleEn}</span>
+          {tx(def.title)} <span className="en">{enTitle(def)}</span>
         </h3>
-        {busy && <span className="spinner" role="status" aria-label="計算中" />}
+        {busy && <span className="spinner" role="status" aria-label={tx('Computing')} />}
         <div className="rcard-actions" onClick={(e) => e.stopPropagation()}>
-          <button onClick={() => store.setActive(block.id)} title="開啟對話框修改選項">
-            設定
+          <button onClick={() => store.setActive(block.id)} title={tx('Open the dialog to change options')}>
+            {tx('Settings')}
           </button>
-          <button className="icon-btn" aria-label="上移" title="上移" disabled={index === 0} onClick={() => store.moveBlock(block.id, -1)}>
+          <button className="icon-btn" aria-label={tx('Move up')} title={tx('Move up')} disabled={index === 0} onClick={() => store.moveBlock(block.id, -1)}>
             ↑
           </button>
-          <button className="icon-btn" aria-label="下移" title="下移" disabled={index === count - 1} onClick={() => store.moveBlock(block.id, 1)}>
+          <button className="icon-btn" aria-label={tx('Move down')} title={tx('Move down')} disabled={index === count - 1} onClick={() => store.moveBlock(block.id, 1)}>
             ↓
           </button>
-          <button className="icon-btn" aria-label="在下方插入文字說明" title="在下方插入文字說明" onClick={() => store.addText(block.id)}>
+          <button className="icon-btn" aria-label={tx('Insert a text note below')} title={tx('Insert a text note below')} onClick={() => store.addText(block.id)}>
             ✎
           </button>
-          <button className="icon-btn danger" aria-label={`刪除 ${def.title}`} title="刪除這個分析" onClick={() => store.removeBlock(block.id)}>
+          <button className="icon-btn danger" aria-label={tx('Delete {0}', tx(def.title))} title={tx('Delete this analysis')} onClick={() => store.removeBlock(block.id)}>
             ✕
           </button>
         </div>
       </header>
-      {block.status === 'incomplete' && <p className="rmsg">{block.message ?? '請在對話框指定變數。'}</p>}
+      {block.status === 'incomplete' && <p className="rmsg">{block.message ?? tx('Assign variables in the dialog.')}</p>}
       {block.status !== 'incomplete' && !res && (
-        <p className="rmsg">{store.engineStatus.state === 'ready' ? '計算中…' : store.engineStatus.state === 'error' ? '統計引擎無法啟動，無法計算。' : '統計引擎載入中，完成後會自動計算。'}</p>
+        <p className="rmsg">{store.engineStatus.state === 'ready' ? tx('Computing…') : store.engineStatus.state === 'error' ? tx('The statistics engine failed to start, so nothing can be computed.') : tx('The statistics engine is loading; computation will start automatically when it is ready.')}</p>
       )}
       {res && !res.ok && block.status !== 'incomplete' && (
         <div className="rerror" role="alert">
-          <strong>{block.error?.message ?? '分析無法完成'}</strong>
-          {block.error?.hint && <p>可能原因：{block.error.hint}</p>}
+          <strong>{block.error?.message ?? tx('The analysis could not be completed')}</strong>
+          {block.error?.hint && <p>{tx('Possible cause: ')}{block.error.hint}</p>}
           <details>
-            <summary>R 的原始錯誤訊息</summary>
+            <summary>{tx('Original R error message')}</summary>
             <pre>{res.error}</pre>
           </details>
         </div>
       )}
       {res?.ok && block.status !== 'incomplete' && (
         <>
-          <Items items={res.items} st={st} labels={labels} depth={0} name={def.title} blockId={block.id} captions={block.captions} />
+          <Items items={res.items} st={st} labels={labels} depth={0} name={tx(def.title)} blockId={block.id} captions={block.captions} />
           {res.saved?.map((sv, i) => (
             <p className="rnote" key={`s${i}`} onClick={(e) => e.stopPropagation()}>
               <button
@@ -259,27 +264,27 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
                   if (err) store.notify(err, 'error');
                 }}
               >
-                儲存為新變數
+                {tx('Save as new variable')}
               </button>{' '}
               {sv.label}
             </p>
           ))}
           {block.scope ? (
             <p className="rnote scope" onClick={(e) => e.stopPropagation()}>
-              這個結果固定採用語法執行當時的設定：{store.describeScope(block.scope)}。納入 {res.n.toLocaleString()} 個觀察值。{' '}
-              <button onClick={() => store.setBlockScope(block.id, null)} title="解除後，這個結果改為跟隨目前的分割、加權與篩選設定">
-                改用目前的設定
+              {tx('This result is fixed to the settings in effect when the syntax was run: ')}{store.describeScope(block.scope)}{tx('. Includes')} {res.n.toLocaleString()} {tx('cases.')}{' '}
+              <button onClick={() => store.setBlockScope(block.id, null)} title={tx('Once released, this result follows the current split, weight and filter settings')}>
+                {tx('Use current settings')}
               </button>
             </p>
           ) : (
             <>
-              {store.filter.enabled && <p className="rnote">已套用篩選條件，分析納入 {res.n.toLocaleString()} 個觀察值。</p>}
+              {store.filter.enabled && <p className="rnote">{tx('Filter applied; the analysis includes')} {res.n.toLocaleString()} {tx('cases.')}</p>}
               {store.split.length > 0 && (
                 <p className="rnote">
-                  已依「{store.splitNames.join('、')}」分割檔案，每一組各做一次分析{store.splitMode === 'compare' ? '；欄位相同的表格併成一張比較' : ''}。
+                  {tx('The file is split by “{0}”; the analysis is run once for each group', store.splitNames.join(tx(', ')))}{store.splitMode === 'compare' ? tx('; tables with the same columns are combined into one for comparison') : ''}{tx('.')}
                 </p>
               )}
-              {store.weight && <p className="rnote">觀察值已依「{store.weightName}」加權，加權後共 {res.n.toLocaleString()} 個觀察值。</p>}
+              {store.weight && <p className="rnote">{tx('Cases are weighted by “')}{store.weightName}{tx('”, giving a weighted total of')} {res.n.toLocaleString()} {tx('cases.')}</p>}
             </>
           )}
           {warnings.map((w, i) => (
@@ -292,20 +297,20 @@ function AnalysisCard({ block, index, count }: { block: AnalysisBlock; index: nu
       {syntax && (
         <div className="rsyntax" onClick={(e) => e.stopPropagation()}>
           <div className="rtools static">
-            <span>R 語法</span>
+            <span>{tx('R syntax')}</span>
             <button
               onClick={async () => {
-                await navigator.clipboard.writeText(`${def.pkg ? '' : 'library(jmv)\n'}# data <- 你的資料框\n${syntax}`);
-                store.notify('已複製 R 語法，可貼到 RStudio 執行。');
+                await navigator.clipboard.writeText(tx('{0}# data <- your data frame\n{1}', def.pkg ? '' : 'library(jmv)\n', syntax));
+                store.notify(tx('R syntax copied. You can paste it into RStudio and run it.'));
               }}
             >
-              複製語法
+              {tx('Copy syntax')}
             </button>
           </div>
           <pre>{syntax}</pre>
         </div>
       )}
-      {st.showExplain && def.explain && res?.ok && <p className="rexplain">💡 {def.explain}</p>}
+      {st.showExplain && def.explain && res?.ok && <p className="rexplain">💡 {tx(def.explain)}</p>}
     </article>
   );
 }
@@ -318,18 +323,18 @@ function TextCard({ block }: { block: TextBlock }) {
       {editing ? (
         <textarea
           autoFocus
-          aria-label="文字說明"
-          placeholder="在這裡輸入文字說明，例如對上方結果的解讀…"
+          aria-label={tx('Text note')}
+          placeholder={tx('Type a note here, e.g. your interpretation of the results above…')}
           value={block.text}
           onChange={(e) => store.setText(block.id, e.target.value)}
           onBlur={() => (block.text.trim() ? setEditing(false) : store.removeBlock(block.id))}
         />
       ) : (
-        <div className="rtextblock" tabIndex={0} onClick={() => setEditing(true)} onKeyDown={(e) => e.key === 'Enter' && setEditing(true)} title="按一下編輯">
+        <div className="rtextblock" tabIndex={0} onClick={() => setEditing(true)} onKeyDown={(e) => e.key === 'Enter' && setEditing(true)} title={tx('Click to edit')}>
           {block.text}
         </div>
       )}
-      <button className="icon-btn danger corner" aria-label="刪除文字說明" onMouseDown={(e) => e.preventDefault()} onClick={() => store.removeBlock(block.id)}>
+      <button className="icon-btn danger corner" aria-label={tx('Delete text note')} onMouseDown={(e) => e.preventDefault()} onClick={() => store.removeBlock(block.id)}>
         ✕
       </button>
     </article>
@@ -341,71 +346,74 @@ export function Results() {
   const st = store.settings;
   const exportReport = async (mode: 'html' | 'word') => {
     try {
-      const title = `${store.fileName} 分析結果`;
+      const title = tx('{0} analysis results', store.fileName);
       if (mode === 'word') {
         const { reportDocx } = await import('../results/docx');
-        download(await reportDocx(store.blocks, st, store.labels(), title), `${store.fileName}_結果.docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-      } else download(await reportHtml(store.blocks, st, store.labels(), title, 'html'), `${store.fileName}_結果.html`, 'text/html');
+        download(await reportDocx(store.blocks, st, store.labels(), title), tx('{0}_results.docx', store.fileName), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      } else download(await reportHtml(store.blocks, st, store.labels(), title, 'html'), tx('{0}_results.html', store.fileName), 'text/html');
     } catch (e) {
-      store.notify(`匯出失敗：${(e as Error).message}`, 'error');
+      store.notify(tx('Export failed: {0}', (e as Error).message), 'error');
     }
   };
   return (
-    <section className="results" aria-label="結果檢視器">
+    <section className="results" aria-label={tx('Results viewer')}>
       <div className="results-bar">
-        <strong>結果</strong>
-        <label title="統計量的小數位數">
-          小數
+        <strong>{tx('Results')}</strong>
+        <label title={tx('Decimal places for statistics')}>
+          {tx('Dec. places')}
           <select value={st.decimals} onChange={(e) => store.setSettings({ decimals: Number(e.target.value) })}>
             {[1, 2, 3, 4, 5].map((n) => (
               <option key={n}>{n}</option>
             ))}
           </select>
         </label>
-        <label title="p 值的小數位數">
-          p 值
+        <label title={tx('Decimal places for p values')}>
+          {tx('p value')}
           <select value={st.pDecimals} onChange={(e) => store.setSettings({ pDecimals: Number(e.target.value) })}>
             {[3, 4, 5].map((n) => (
               <option key={n}>{n}</option>
             ))}
           </select>
         </label>
-        <label title="統計術語的顯示語言">
-          術語
-          <select value={st.termLang} onChange={(e) => store.setSettings({ termLang: e.target.value as Settings['termLang'] })}>
-            <option value="zh">中文</option>
-            <option value="both">中英對照</option>
-            <option value="en">English</option>
-          </select>
-        </label>
+        {/* 統計術語只有中文對照；其他介面語言一律顯示 jmv 的英文原文，不需要這個選項 */}
+        {getLang() === 'zh' && (
+          <label title={tx('Display language for statistical terms')}>
+            {tx('Terms')}
+            <select value={st.termLang} onChange={(e) => store.setSettings({ termLang: e.target.value as Settings['termLang'] })}>
+              <option value="zh">{tx('Chinese')}</option>
+              <option value="both">{tx('Chinese + English')}</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={st.showLabels} onChange={(e) => store.setSettings({ showLabels: e.target.checked })} />
-          變數標籤
+          {tx('Variable labels')}
         </label>
         <label className="check">
           <input type="checkbox" checked={st.showExplain} onChange={(e) => store.setSettings({ showExplain: e.target.checked })} />
-          中文解釋
+          {tx('Plain-language explanation')}
         </label>
         <label className="check">
           <input type="checkbox" checked={st.showSyntax} onChange={(e) => store.setSettings({ showSyntax: e.target.checked })} />
-          R 語法
+          {tx('R syntax')}
         </label>
         <span className="spacer" />
         <button onClick={() => store.addText()} disabled={store.blocks.length === 0}>
-          ＋ 文字
+          {tx('+ Text')}
         </button>
         <button onClick={() => void exportReport('html')} disabled={store.blocks.length === 0}>
-          匯出 HTML
+          {tx('Export HTML')}
         </button>
         <button onClick={() => void exportReport('word')} disabled={store.blocks.length === 0}>
-          匯出 Word
+          {tx('Export Word')}
         </button>
       </div>
       <div className="results-body">
         {store.blocks.length === 0 && (
           <div className="results-empty">
-            <p>還沒有分析結果。</p>
-            <p>從上方的選單選擇一項分析，在對話框指定變數，結果會即時顯示在這裡。</p>
+            <p>{tx('No results yet.')}</p>
+            <p>{tx('Choose an analysis from the menu above and assign variables in the dialog; the results will appear here immediately.')}</p>
           </div>
         )}
         {store.blocks.map((b, i) => (b.kind === 'analysis' ? <AnalysisCard key={b.id} block={b} index={i} count={store.blocks.length} /> : <TextCard key={b.id} block={b} />))}

@@ -14,6 +14,7 @@ import {
 import { inferColumn, type Dataset, type Measure, type RecodeRule, type VarType, type Variable } from '../data/model';
 import { useStore } from './hooks';
 import { MeasureBadge, Modal } from './Modal';
+import { tx } from '../i18n';
 
 // ---- 匯入預覽 -------------------------------------------------------------
 
@@ -52,17 +53,17 @@ export function ImportDialog(props: { source: ImportSource; onClose: () => void;
 
   return (
     <Modal
-      title={`匯入資料：${source.fileName}`}
+      title={tx('Import Data: {0}', source.fileName)}
       wide
       onClose={props.onClose}
       footer={
         <>
           <span className="hint grow">
-            共 {body.length.toLocaleString()} 列、{ncol} 欄{body.length > 50000 || ncol >= 200 ? '（超過 50,000 列或 200 個變數的部分不會匯入）' : ''}
+            {tx('Total:')} {body.length.toLocaleString()} {tx('rows, ')}{ncol} {tx('columns')}{body.length > 50000 || ncol >= 200 ? tx(' (anything beyond 50,000 rows or 200 variables will not be imported)') : ''}
           </span>
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={doImport} disabled={ncol === 0}>
-            匯入
+            {tx('Import')}
           </button>
         </>
       }
@@ -71,27 +72,27 @@ export function ImportDialog(props: { source: ImportSource; onClose: () => void;
         {source.kind === 'text' && (
           <>
             <label>
-              編碼
+              {tx('Encoding')}
               <select value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
                 <option value="utf-8">UTF-8</option>
-                <option value="big5">Big5（繁體中文）</option>
+                <option value="big5">{tx('Big5 (Traditional Chinese)')}</option>
                 <option value="utf-16le">UTF-16</option>
               </select>
             </label>
             <label>
-              分隔符號
+              {tx('Delimiter')}
               <select value={delimiter} onChange={(e) => setDelimiter(e.target.value)}>
-                <option value=",">逗號 ,</option>
+                <option value=",">{tx('Comma ,')}</option>
                 <option value={'\t'}>Tab</option>
-                <option value=";">分號 ;</option>
-                <option value=" ">空白</option>
+                <option value=";">{tx('Semicolon ;')}</option>
+                <option value=" ">{tx('Space')}</option>
               </select>
             </label>
           </>
         )}
         {source.kind === 'excel' && (source.sheets?.length ?? 0) > 1 && (
           <label>
-            工作表
+            {tx('Sheet')}
             <select value={sheet} onChange={(e) => setSheet(e.target.value)}>
               {source.sheets!.map((s) => (
                 <option key={s}>{s}</option>
@@ -101,14 +102,14 @@ export function ImportDialog(props: { source: ImportSource; onClose: () => void;
         )}
         <label className="check">
           <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />
-          第一列是變數名稱
+          {tx('First row contains variable names')}
         </label>
         <label>
-          視為遺漏值的代碼
-          <input type="text" value={missing} placeholder="例如 99, -1（可留白）" onChange={(e) => setMissing(e.target.value)} />
+          {tx('Codes treated as missing values')}
+          <input type="text" value={missing} placeholder={tx('e.g. 99, -1 (optional)')} onChange={(e) => setMissing(e.target.value)} />
         </label>
       </div>
-      <p className="hint">預覽前 20 列。空白儲存格視為遺漏值；可調整每一欄的類型與測量尺度，匯入後也能在變數檢視修改。</p>
+      <p className="hint">{tx('Preview of the first 20 rows. Blank cells are treated as missing values. You can adjust the type and measurement level of each column, and change them later in Variable View.')}</p>
       <div className="preview-wrap">
         <table className="preview">
           <thead>
@@ -119,15 +120,15 @@ export function ImportDialog(props: { source: ImportSource; onClose: () => void;
                 return (
                   <th key={j}>
                     <div className="pname">{header ? String(rows[0]?.[j] ?? `V${j + 1}`) : `V${j + 1}`}</div>
-                    <select aria-label={`第 ${j + 1} 欄類型`} value={type} onChange={(e) => setOverrides({ ...overrides, [j]: { type: e.target.value as VarType } })}>
-                      <option value="numeric">數值</option>
-                      <option value="text">文字</option>
-                      <option value="date">日期</option>
+                    <select aria-label={tx('Column {0} type', j + 1)} value={type} onChange={(e) => setOverrides({ ...overrides, [j]: { type: e.target.value as VarType } })}>
+                      <option value="numeric">{tx('Numeric')}</option>
+                      <option value="text">{tx('Text')}</option>
+                      <option value="date">{tx('Date')}</option>
                     </select>
-                    <select aria-label={`第 ${j + 1} 欄測量尺度`} value={measure} onChange={(e) => setOverrides({ ...overrides, [j]: { ...overrides[j], type, measure: e.target.value as Measure } })}>
-                      <option value="nominal">名義</option>
-                      <option value="ordinal">次序</option>
-                      {type === 'numeric' && <option value="continuous">連續</option>}
+                    <select aria-label={tx('Column {0} measurement level', j + 1)} value={measure} onChange={(e) => setOverrides({ ...overrides, [j]: { ...overrides[j], type, measure: e.target.value as Measure } })}>
+                      <option value="nominal">{tx('nominal')}</option>
+                      <option value="ordinal">{tx('ordinal')}</option>
+                      {type === 'numeric' && <option value="continuous">{tx('continuous')}</option>}
                     </select>
                   </th>
                 );
@@ -154,7 +155,7 @@ export function ImportDialog(props: { source: ImportSource; onClose: () => void;
 function VarPicker(props: { onPick: (name: string) => void; filter?: (v: Variable) => boolean }) {
   const store = useStore();
   return (
-    <ul className="varlist compact" aria-label="變數清單（按一下插入）">
+    <ul className="varlist compact" aria-label={tx('Variable list (click to insert)')}>
       {store.ds.vars.filter(props.filter ?? (() => true)).map((v) => (
         <li key={v.id}>
           <button onClick={() => props.onPick(v.name)} title={v.label || v.name}>
@@ -196,35 +197,35 @@ export function ComputeDialog(props: { editId?: string; onClose: () => void }) {
   };
   return (
     <Modal
-      title={editing ? `修改計算變數：${editing.name}` : '計算變數'}
+      title={editing ? tx('Edit Computed Variable: {0}', editing.name) : tx('Compute Variable')}
       wide
       onClose={props.onClose}
       footer={
         <>
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={save} disabled={!name.trim() || !expr.trim() || !!live}>
-            確定
+            {tx('OK')}
           </button>
         </>
       }
     >
       <div className="two-col">
         <div>
-          <div className="field-label">變數（按一下插入）</div>
+          <div className="field-label">{tx('Variables (click to insert)')}</div>
           <VarPicker onPick={insert} filter={(v) => v.id !== props.editId} />
         </div>
         <div>
           <label className="field">
-            新變數名稱
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 總分" />
+            {tx('New variable name')}
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tx('e.g. total_score')} />
           </label>
           <label className="field">
-            標籤（可不填）
+            {tx('Label (optional)')}
             <input value={label} onChange={(e) => setLabel(e.target.value)} />
           </label>
           <label className="field">
-            算式
-            <textarea rows={4} value={expr} onChange={(e) => setExpr(e.target.value)} placeholder="例如 MEAN(q1, q2, q3) 或 (期中考 + 期末考) / 2" spellCheck={false} />
+            {tx('Expression')}
+            <textarea rows={4} value={expr} onChange={(e) => setExpr(e.target.value)} placeholder={tx('e.g. MEAN(q1, q2, q3) or (midterm_exam + final_exam) / 2')} spellCheck={false} />
           </label>
           {live && <div className="field-error" role="alert">{live}</div>}
           {error && <div className="field-error" role="alert">{error}</div>}
@@ -237,12 +238,12 @@ export function ComputeDialog(props: { editId?: string; onClose: () => void }) {
           </div>
           <div className="fn-list">
             {Object.entries(FUNCTIONS).map(([fn, def]) => (
-              <button key={fn} title={def[3]} onClick={() => insert(`${fn}(`)}>
+              <button key={fn} title={tx(def[3])} onClick={() => insert(`${fn}(`)}>
                 {fn}
               </button>
             ))}
           </div>
-          <p className="hint">算式以規則形式保存：原始資料變動時自動重算，之後可從「轉換」選單回頭修改。MEAN、SUM 會忽略遺漏值；其他運算遇到遺漏值時結果為遺漏值。</p>
+          <p className="hint">{tx('The expression is stored as a rule: it is recomputed automatically when the source data change, and you can edit it later from the “Transform” menu. MEAN and SUM ignore missing values; other operations return a missing value when any input is missing.')}</p>
         </div>
       </div>
     </Modal>
@@ -262,19 +263,19 @@ interface RuleRow {
 
 function toRule(r: RuleRow, numericSource: boolean): RecodeRule | string {
   const parseTo = (): number | string => (r.to.trim() !== '' && Number.isFinite(Number(r.to)) ? Number(r.to) : r.to.trim());
-  if (r.toKind === 'value' && r.to.trim() === '') return '請填寫新值';
+  if (r.toKind === 'value' && r.to.trim() === '') return tx('Enter a new value');
   const to = r.toKind === 'value' ? parseTo() : r.toKind === 'copy' ? 'copy' : null;
   switch (r.from) {
     case 'value': {
-      if (r.value.trim() === '') return '請填寫原值';
+      if (r.value.trim() === '') return tx('Enter an old value');
       const value = numericSource && Number.isFinite(Number(r.value)) ? Number(r.value) : r.value.trim();
       return { from: { kind: 'value', value }, to, toKind: r.toKind };
     }
     case 'range': {
       const lo = r.lo.trim() === '' ? null : Number(r.lo);
       const hi = r.hi.trim() === '' ? null : Number(r.hi);
-      if ((lo !== null && !Number.isFinite(lo)) || (hi !== null && !Number.isFinite(hi))) return '範圍的上下限必須是數字';
-      if (lo === null && hi === null) return '範圍至少要填一個界限';
+      if ((lo !== null && !Number.isFinite(lo)) || (hi !== null && !Number.isFinite(hi))) return tx('The range limits must be numbers');
+      if (lo === null && hi === null) return tx('Enter at least one limit for the range');
       return { from: { kind: 'range', lo, hi }, to, toKind: r.toKind };
     }
     case 'missing':
@@ -308,38 +309,38 @@ export function RecodeDialog(props: { editId?: string; onClose: () => void }) {
   const upd = (i: number, patch: Partial<RuleRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const save = () => {
-    if (!source) return setError('請選擇來源變數');
+    if (!source) return setError(tx('Select a source variable'));
     const rules: RecodeRule[] = [];
     for (const [i, r] of rows.entries()) {
       const rule = toRule(r, source.type === 'numeric');
-      if (typeof rule === 'string') return setError(`第 ${i + 1} 條規則：${rule}`);
+      if (typeof rule === 'string') return setError(tx('Rule {0}: {1}', i + 1, rule));
       rules.push(rule);
     }
     const err =
       mode === 'same' && !editing
         ? store.recodeInPlace(source.id, rules)
-        : store.setTransformVariable(props.editId ?? null, name || `${source.name}_編碼`, { kind: 'recode', source: source.id, rules });
+        : store.setTransformVariable(props.editId ?? null, name || tx('{0}_recoded', source.name), { kind: 'recode', source: source.id, rules });
     if (err) setError(err);
     else props.onClose();
   };
 
   return (
     <Modal
-      title={editing ? `修改重新編碼：${editing.name}` : '重新編碼'}
+      title={editing ? tx('Edit Recode: {0}', editing.name) : tx('Recode')}
       wide
       onClose={props.onClose}
       footer={
         <>
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={save}>
-            確定
+            {tx('OK')}
           </button>
         </>
       }
     >
       <div className="form-row">
         <label>
-          來源變數
+          {tx('source variables')}
           <select value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
             {store.ds.vars.filter((v) => v.id !== props.editId).map((v) => (
               <option key={v.id} value={v.id}>
@@ -350,27 +351,27 @@ export function RecodeDialog(props: { editId?: string; onClose: () => void }) {
         </label>
         {!editing && (
           <label>
-            輸出
+            {tx('Output')}
             <select value={mode} onChange={(e) => setMode(e.target.value as 'new' | 'same')}>
-              <option value="new">編碼成新變數（保存規則）</option>
-              <option value="same">覆蓋原變數</option>
+              <option value="new">{tx('Recode into a new variable (keeps the rule)')}</option>
+              <option value="same">{tx('Overwrite the original variable')}</option>
             </select>
           </label>
         )}
         {(mode === 'new' || editing) && (
           <label>
-            新變數名稱
-            <input value={name} placeholder={source ? `${source.name}_編碼` : ''} onChange={(e) => setName(e.target.value)} />
+            {tx('New variable name')}
+            <input value={name} placeholder={source ? tx('{0}_recoded', source.name) : ''} onChange={(e) => setName(e.target.value)} />
           </label>
         )}
       </div>
       <table className="mini-table rules">
         <thead>
           <tr>
-            <th style={{ width: 130 }}>原值的條件</th>
-            <th>原值</th>
+            <th style={{ width: 130 }}>{tx('Old value condition')}</th>
+            <th>{tx('Old value')}</th>
             <th style={{ width: 30 }} />
-            <th style={{ width: 130 }}>新值</th>
+            <th style={{ width: 130 }}>{tx('New value')}</th>
             <th style={{ width: 120 }} />
             <th style={{ width: 36 }} />
           </tr>
@@ -379,36 +380,36 @@ export function RecodeDialog(props: { editId?: string; onClose: () => void }) {
           {rows.map((r, i) => (
             <tr key={i}>
               <td>
-                <select aria-label={`規則 ${i + 1} 條件`} value={r.from} onChange={(e) => upd(i, { from: e.target.value as RuleRow['from'] })}>
-                  <option value="value">單一值</option>
+                <select aria-label={tx('Rule {0} condition', i + 1)} value={r.from} onChange={(e) => upd(i, { from: e.target.value as RuleRow['from'] })}>
+                  <option value="value">{tx('Single value')}</option>
                   <option value="range" disabled={source?.type !== 'numeric'}>
-                    數值範圍
+                    {tx('Value range')}
                   </option>
-                  <option value="missing">遺漏值</option>
-                  <option value="else">其他所有值</option>
+                  <option value="missing">{tx('Missing values')}</option>
+                  <option value="else">{tx('All other values')}</option>
                 </select>
               </td>
               <td>
-                {r.from === 'value' && <input aria-label={`規則 ${i + 1} 原值`} value={r.value} onChange={(e) => upd(i, { value: e.target.value })} />}
+                {r.from === 'value' && <input aria-label={tx('Rule {0} old value', i + 1)} value={r.value} onChange={(e) => upd(i, { value: e.target.value })} />}
                 {r.from === 'range' && (
                   <span className="range">
-                    <input aria-label={`規則 ${i + 1} 下限`} value={r.lo} placeholder="最小" onChange={(e) => upd(i, { lo: e.target.value })} />
-                    <span>到</span>
-                    <input aria-label={`規則 ${i + 1} 上限`} value={r.hi} placeholder="最大" onChange={(e) => upd(i, { hi: e.target.value })} />
+                    <input aria-label={tx('Rule {0} lower limit', i + 1)} value={r.lo} placeholder={tx('Lowest')} onChange={(e) => upd(i, { lo: e.target.value })} />
+                    <span>{tx('through')}</span>
+                    <input aria-label={tx('Rule {0} upper limit', i + 1)} value={r.hi} placeholder={tx('Highest')} onChange={(e) => upd(i, { hi: e.target.value })} />
                   </span>
                 )}
               </td>
               <td className="arrow-cell">→</td>
               <td>
-                <select aria-label={`規則 ${i + 1} 新值類型`} value={r.toKind} onChange={(e) => upd(i, { toKind: e.target.value as RuleRow['toKind'] })}>
-                  <option value="value">指定值</option>
-                  <option value="copy">保留原值</option>
-                  <option value="missing">遺漏值</option>
+                <select aria-label={tx('Rule {0} new value type', i + 1)} value={r.toKind} onChange={(e) => upd(i, { toKind: e.target.value as RuleRow['toKind'] })}>
+                  <option value="value">{tx('Specific value')}</option>
+                  <option value="copy">{tx('Keep old value')}</option>
+                  <option value="missing">{tx('Missing values')}</option>
                 </select>
               </td>
-              <td>{r.toKind === 'value' && <input aria-label={`規則 ${i + 1} 新值`} value={r.to} onChange={(e) => upd(i, { to: e.target.value })} />}</td>
+              <td>{r.toKind === 'value' && <input aria-label={tx('Rule {0} new value', i + 1)} value={r.to} onChange={(e) => upd(i, { to: e.target.value })} />}</td>
               <td>
-                <button className="icon-btn" aria-label={`刪除規則 ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} disabled={rows.length === 1}>
+                <button className="icon-btn" aria-label={tx('Delete rule {0}', i + 1)} onClick={() => setRows(rows.filter((_, j) => j !== i))} disabled={rows.length === 1}>
                   ✕
                 </button>
               </td>
@@ -416,9 +417,9 @@ export function RecodeDialog(props: { editId?: string; onClose: () => void }) {
           ))}
         </tbody>
       </table>
-      <button onClick={() => setRows([...rows, { from: 'value', value: '', lo: '', hi: '', toKind: 'value', to: '' }])}>＋ 新增規則</button>
+      <button onClick={() => setRows([...rows, { from: 'value', value: '', lo: '', hi: '', toKind: 'value', to: '' }])}>{tx('+ Add rule')}</button>
       {error && <div className="field-error" role="alert">{error}</div>}
-      <p className="hint">規則由上而下比對，「其他所有值」最後才比對。沒有任何規則符合的值會保留原值。範圍包含兩端，留白表示不設限。</p>
+      <p className="hint">{tx('Rules are matched from top to bottom, with “All other values” matched last. Values that match no rule keep their old value. Ranges include both ends; leave a limit blank for no limit.')}</p>
     </Modal>
   );
 }
@@ -434,44 +435,44 @@ export function ReverseDialog(props: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const save = () => {
     const lo = Number(min), hi = Number(max);
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi) return setError('量尺下限必須小於上限');
-    if (!picked.length) return setError('請至少選擇一個題項');
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi) return setError(tx('The scale minimum must be less than the maximum'));
+    if (!picked.length) return setError(tx('Select at least one item'));
     for (const id of picked) {
       const v = store.variable(id)!;
       const err = store.setTransformVariable(null, `${v.name}_R`, { kind: 'reverse', source: id, min: lo, max: hi }, {
-        label: v.label ? `${v.label}（反向）` : `${v.name}（反向）`,
+        label: v.label ? tx('{0} (reversed)', v.label) : tx('{0} (reversed)', v.name),
         measure: v.measure,
         valueLabels: v.valueLabels.map((l) => ({ value: typeof l.value === 'number' ? lo + hi - l.value : l.value, label: l.label })),
       });
-      if (err) return setError(`${v.name}：${err}`);
+      if (err) return setError(tx('{0}: {1}', v.name, err));
     }
     props.onClose();
   };
   return (
     <Modal
-      title="反向計分"
+      title={tx('Reverse Scoring')}
       onClose={props.onClose}
       footer={
         <>
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={save}>
-            產生反向變數
+            {tx('Create reversed variables')}
           </button>
         </>
       }
     >
-      <p className="hint">為每個選取的題項產生名稱加上「_R」的新變數，數值為「下限 + 上限 − 原值」。例如 1–5 分的量尺，5 分會變成 1 分。</p>
+      <p className="hint">{tx('For each selected item, creates a new variable with “_R” added to its name, whose value is “minimum + maximum − old value”. For example, on a 1–5 scale a score of 5 becomes 1.')}</p>
       <div className="form-row">
         <label>
-          量尺下限
+          {tx('Scale minimum')}
           <input type="number" value={min} onChange={(e) => setMin(e.target.value)} />
         </label>
         <label>
-          量尺上限
+          {tx('Scale maximum')}
           <input type="number" value={max} onChange={(e) => setMax(e.target.value)} />
         </label>
       </div>
-      <div className="field-label">要反向的題項</div>
+      <div className="field-label">{tx('Items to reverse')}</div>
       <ul className="varlist check-list">
         {candidates.map((v) => (
           <li key={v.id}>
@@ -505,7 +506,7 @@ export function FilterDialog(props: { onClose: () => void }) {
   };
   return (
     <Modal
-      title="篩選觀察值"
+      title={tx('Select Cases')}
       wide
       onClose={props.onClose}
       footer={
@@ -517,25 +518,25 @@ export function FilterDialog(props: { onClose: () => void }) {
             }}
             disabled={!store.filter.enabled}
           >
-            取消篩選（使用全部觀察值）
+            {tx('Turn off filter (use all cases)')}
           </button>
           <span className="grow" />
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={save} disabled={!!live}>
-            確定
+            {tx('OK')}
           </button>
         </>
       }
     >
       <div className="two-col">
         <div>
-          <div className="field-label">變數（按一下插入）</div>
+          <div className="field-label">{tx('Variables (click to insert)')}</div>
           <VarPicker onPick={insert} />
         </div>
         <div>
           <label className="field">
-            只納入符合以下條件的觀察值
-            <textarea rows={3} value={expr} onChange={(e) => setExpr(e.target.value)} placeholder={'例如 性別 = 1 AND 期中考 >= 60'} spellCheck={false} />
+            {tx('Include only cases that satisfy this condition')}
+            <textarea rows={3} value={expr} onChange={(e) => setExpr(e.target.value)} placeholder={tx('e.g. gender = 1 AND midterm_exam >= 60')} spellCheck={false} />
           </label>
           {live && <div className="field-error" role="alert">{live}</div>}
           {error && <div className="field-error" role="alert">{error}</div>}
@@ -548,9 +549,9 @@ export function FilterDialog(props: { onClose: () => void }) {
           </div>
           <label className="check">
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            啟用篩選
+            {tx('Apply filter')}
           </label>
-          <p className="hint">未選取的觀察值會保留在資料中（列號加上刪除線），但不納入任何分析。比較文字時請加引號，例如 地區 = "北部"。條件中的變數為遺漏值時，該觀察值不會被選取。</p>
+          <p className="hint">{tx('Unselected cases stay in the data (their row numbers are struck through) but are excluded from all analyses. Put text in quotes when comparing, e.g. region = "North". A case is not selected when a variable in the condition is missing.')}</p>
         </div>
       </div>
     </Modal>
@@ -564,11 +565,11 @@ export function SortDialog(props: { onClose: () => void }) {
   const [keys, setKeys] = useState<{ id: string; desc: boolean }[]>([{ id: store.ds.vars[0]?.id ?? '', desc: false }]);
   return (
     <Modal
-      title="排序觀察值"
+      title={tx('Sort Cases')}
       onClose={props.onClose}
       footer={
         <>
-          <button onClick={props.onClose}>取消</button>
+          <button onClick={props.onClose}>{tx('Cancel')}</button>
           <button
             className="primary"
             onClick={() => {
@@ -576,16 +577,16 @@ export function SortDialog(props: { onClose: () => void }) {
               props.onClose();
             }}
           >
-            排序
+            {tx('Sort')}
           </button>
         </>
       }
     >
-      <p className="hint">依序以下列變數排序；前一個變數相同時才比較下一個。遺漏值排在最後。</p>
+      <p className="hint">{tx('Sort by the variables below in order; the next variable is compared only when the previous one is tied. Missing values are placed last.')}</p>
       {keys.map((k, i) => (
         <div className="form-row" key={i}>
           <label>
-            {i === 0 ? '排序依據' : '次要依據'}
+            {i === 0 ? tx('Sort by') : tx('Then by')}
             <select value={k.id} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, id: e.target.value } : x)))}>
               {store.ds.vars.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -595,20 +596,20 @@ export function SortDialog(props: { onClose: () => void }) {
             </select>
           </label>
           <label>
-            順序
+            {tx('Order')}
             <select value={k.desc ? 'desc' : 'asc'} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, desc: e.target.value === 'desc' } : x)))}>
-              <option value="asc">遞增（小到大）</option>
-              <option value="desc">遞減（大到小）</option>
+              <option value="asc">{tx('Ascending (smallest to largest)')}</option>
+              <option value="desc">{tx('Descending (largest to smallest)')}</option>
             </select>
           </label>
           {keys.length > 1 && (
-            <button className="icon-btn" aria-label="移除這個排序依據" onClick={() => setKeys(keys.filter((_, j) => j !== i))}>
+            <button className="icon-btn" aria-label={tx('Remove this sort key')} onClick={() => setKeys(keys.filter((_, j) => j !== i))}>
               ✕
             </button>
           )}
         </div>
       ))}
-      <button onClick={() => setKeys([...keys, { id: store.ds.vars[0]?.id ?? '', desc: false }])}>＋ 新增排序依據</button>
+      <button onClick={() => setKeys([...keys, { id: store.ds.vars[0]?.id ?? '', desc: false }])}>{tx('+ Add sort key')}</button>
     </Modal>
   );
 }

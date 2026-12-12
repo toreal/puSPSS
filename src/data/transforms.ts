@@ -1,5 +1,6 @@
 import { compile, type Val } from './expr';
 import { isMissing, type CellValue, type Dataset, type RecodeRule, type Transform, type Variable } from './model';
+import { tx } from '../i18n';
 
 function rowAccessor(ds: Dataset, cols: Record<string, CellValue[]>) {
   const byName = new Map(ds.vars.map((v) => [v.name, v]));
@@ -60,7 +61,7 @@ export function evalTransform(t: Transform, ds: Dataset, cols: Record<string, Ce
     return out;
   }
   const source = ds.vars.find((v) => v.id === t.source);
-  if (!source) throw new Error('來源變數已不存在');
+  if (!source) throw new Error(tx('The source variable no longer exists'));
   const src = cols[source.id] ?? [];
   const out: CellValue[] = new Array(n);
   if (t.kind === 'recode') {
@@ -86,8 +87,8 @@ export function evalFilter(expr: string, ds: Dataset): boolean[] {
 }
 
 export function describeTransform(t: Transform, ds: Dataset): string {
-  if (t.kind === 'compute') return `計算：${t.expr}`;
-  const src = ds.vars.find((v) => v.id === t.source)?.name ?? '（已刪除）';
-  if (t.kind === 'reverse') return `反向計分：${t.min + t.max} − ${src}`;
-  return `重新編碼自 ${src}`;
+  if (t.kind === 'compute') return tx('Compute: {0}', t.expr);
+  const src = ds.vars.find((v) => v.id === t.source)?.name ?? tx('(deleted)');
+  if (t.kind === 'reverse') return tx('Reverse scoring: {0} − {1}', t.min + t.max, src);
+  return tx('Recoded from {0}', src);
 }

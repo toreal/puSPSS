@@ -4,6 +4,7 @@ import { MAX_ROWS, displayValue, inferColumn, type Variable } from '../data/mode
 import { describeTransform } from '../data/transforms';
 import { useStore } from './hooks';
 import { MeasureBadge } from './Modal';
+import { tx } from '../i18n';
 
 const ROW_H = 26;
 const HEAD_H = 30;
@@ -91,7 +92,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
     const v = ds.vars[p.c];
     if (!v) return;
     if (v.transform) {
-      store.notify(`「${v.name}」由規則計算而來（${describeTransform(v.transform, ds)}），不能直接編輯。請到「轉換」選單修改規則。`);
+      store.notify(tx('“{0}” is computed by a rule ({1}) and cannot be edited directly. Edit the rule from the “Transform” menu.', v.name, describeTransform(v.transform, ds)));
       return;
     }
     const cur = ds.cols[v.id][p.r];
@@ -199,7 +200,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
         changes.push({ row: startR + i, id: v.id, text: rows[i][j] });
       }
     store.setCells(changes);
-    if (skipped) store.notify('由規則計算的變數不能貼上資料，已略過。');
+    if (skipped) store.notify(tx('Data cannot be pasted into variables computed by a rule; they were skipped.'));
     setAnchor({ r: startR, c: startC });
     setFocus({ r: Math.min(nrowShown - 1, startR + rows.length - 1), c: Math.min(store.ds.vars.length - 1, startC + width - 1) });
   };
@@ -229,11 +230,11 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: '遞增排序', onClick: () => store.sortBy([{ id: v.id, desc: false }]) },
-        { label: '遞減排序', onClick: () => store.sortBy([{ id: v.id, desc: true }]) },
-        { label: '編輯變數屬性…', onClick: () => props.onEditVariable(v.id) },
-        { label: '在左側插入變數', onClick: () => void store.addVariable({}, undefined, c) },
-        { label: '刪除變數', danger: true, onClick: () => store.deleteVariable(v.id) },
+        { label: tx('Sort Ascending'), onClick: () => store.sortBy([{ id: v.id, desc: false }]) },
+        { label: tx('Sort Descending'), onClick: () => store.sortBy([{ id: v.id, desc: true }]) },
+        { label: tx('Edit Variable Properties…'), onClick: () => props.onEditVariable(v.id) },
+        { label: tx('Insert Variable to the Left'), onClick: () => void store.addVariable({}, undefined, c) },
+        { label: tx('Delete Variable'), danger: true, onClick: () => store.deleteVariable(v.id) },
       ],
     });
   };
@@ -247,9 +248,9 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: '在上方插入一列', onClick: () => store.insertRow(r) },
-        { label: '在下方插入一列', onClick: () => store.insertRow(r + 1) },
-        { label: rows.length > 1 ? `刪除選取的 ${rows.length} 列` : '刪除這一列', danger: true, onClick: () => store.deleteRows(rows) },
+        { label: tx('Insert Row Above'), onClick: () => store.insertRow(r) },
+        { label: tx('Insert Row Below'), onClick: () => store.insertRow(r + 1) },
+        { label: rows.length > 1 ? tx('Delete {0} Selected Rows', rows.length) : tx('Delete This Row'), danger: true, onClick: () => store.deleteRows(rows) },
       ],
     });
   };
@@ -281,7 +282,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
           }}
           onMouseEnter={() => dragging.current && setFocus({ r, c })}
           onDoubleClick={() => startEdit({ r, c })}
-          title={missing ? '使用者定義的遺漏值' : undefined}
+          title={missing ? tx('User-defined missing value') : undefined}
         >
           {displayValue(raw, v, showLabels)}
         </div>,
@@ -296,7 +297,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
         ref={scroller}
         tabIndex={0}
         role="grid"
-        aria-label="資料檢視"
+        aria-label={tx('Data View')}
         aria-rowcount={ds.nrow}
         aria-colcount={ncol}
         onScroll={onScroll}
@@ -319,7 +320,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
                   role="columnheader"
                   className={`colhead${c >= sel.c0 && c <= sel.c1 ? ' active' : ''}`}
                   style={{ left: ROWHEAD_W + c * COL_W, width: COL_W, height: HEAD_H }}
-                  title={`${v.name}${v.label ? `：${v.label}` : ''}${v.transform ? `\n${describeTransform(v.transform, ds)}` : ''}\n（按右鍵可排序或刪除，按兩下編輯屬性）`}
+                  title={tx('{0}{1}{2}\n(Right-click to sort or delete; double-click to edit properties)', v.name, v.label ? tx(': {0}', v.label) : '', v.transform ? `\n${describeTransform(v.transform, ds)}` : '')}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
                     setAnchor({ r: 0, c });
@@ -330,11 +331,11 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
                 >
                   <MeasureBadge measure={v.measure} />
                   <span className="colname">{v.name}</span>
-                  {v.transform && <span className="fx" aria-label="由規則計算">ƒ</span>}
+                  {v.transform && <span className="fx" aria-label={tx('Computed by a rule')}>ƒ</span>}
                 </div>
               );
             })}
-            <button className="addcol" style={{ left: ROWHEAD_W + ncol * COL_W, height: HEAD_H }} onClick={() => void store.addVariable()} title="新增變數" aria-label="新增變數">
+            <button className="addcol" style={{ left: ROWHEAD_W + ncol * COL_W, height: HEAD_H }} onClick={() => void store.addVariable()} title={tx('Add Variable')} aria-label={tx('Add Variable')}>
               ＋
             </button>
           </div>
@@ -348,7 +349,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
                   role="rowheader"
                   className={`rowhead${r >= sel.r0 && r <= sel.r1 ? ' active' : ''}${r >= ds.nrow ? ' blank' : ''}${filtered ? ' filtered' : ''}`}
                   style={{ top: r * ROW_H, height: ROW_H }}
-                  title={filtered ? '已被篩選條件排除，不納入分析' : undefined}
+                  title={filtered ? tx('Excluded by the filter; not included in analyses') : undefined}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
                     setFocus({ r, c: ncol - 1 });
@@ -367,7 +368,7 @@ export function DataGrid(props: { onEditVariable: (id: string) => void }) {
             <input
               className="cell-editor"
               autoFocus
-              aria-label={`編輯第 ${edit.r + 1} 列 ${ds.vars[edit.c].name}`}
+              aria-label={tx('Edit row {0}, {1}', edit.r + 1, ds.vars[edit.c].name)}
               style={{ left: ROWHEAD_W + edit.c * COL_W, top: HEAD_H + edit.r * ROW_H, width: COL_W, height: ROW_H }}
               value={edit.text}
               onChange={(e) => setEdit({ ...edit, text: e.target.value })}

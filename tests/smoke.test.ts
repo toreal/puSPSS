@@ -7,7 +7,7 @@ import { ANALYSES, build, defaultOptions } from '../src/analyses/defs';
 import type { AnalysisDef, AnalysisOptions } from '../src/analyses/types';
 import type { RItem, RunResult } from '../src/engine/types';
 import { NodeWebREngine } from './node-engine';
-import { classData, images, payload, tables } from './helpers';
+import { classData, images, payload, plots3d, tables } from './helpers';
 
 const engine = new NodeWebREngine();
 const strings = new Set<string>();
@@ -68,6 +68,7 @@ const SLOTS: Record<string, AnalysisOptions['slots']> = {
   chartLine: { x: ['地區'], y: ['期中考'], group: ['性別'] },
   chartPie: { x: ['地區'] },
   chartScatMat: { vars: ['期中考', '期末考', '讀書時數'] },
+  chartScatter3D: { x: ['期中考'], y: ['讀書時數'], z: ['期末考'], group: ['性別'] },
   chartHist: { x: ['期中考'] },
   chartBar: { x: ['地區'] },
   chartBox: { y: ['期中考'], group: ['地區'] },
@@ -112,7 +113,7 @@ describe('每個分析定義都能執行', () => {
       expect(res.ok, res.ok ? '' : res.error).toBe(true);
       if (res.ok) {
         collect(res.items);
-        expect(tables(res.items).length + images(res.items).length).toBeGreaterThan(0);
+        expect(tables(res.items).length + images(res.items).length + plots3d(res.items).length).toBeGreaterThan(0);
       }
     });
 
@@ -132,7 +133,9 @@ describe('每個分析定義都能執行', () => {
       if (res.ok) {
         collect(res.items);
         const boolPlots = def.options.some((od) => /plot|hist|box|bar|qq/i.test(od.name));
-        if (boolPlots || def.fn === null) expect(images(res.items).length, '應產生圖表').toBeGreaterThan(0);
+        // 3D 散佈圖不是 SVG 圖片，而是交給前端繪製的 plot3d 項目
+        if (boolPlots || def.fn === null) expect(images(res.items).length + plots3d(res.items).length, '應產生圖表').toBeGreaterThan(0);
+        for (const p of plots3d(res.items)) expect(p).toMatchObject({ title: '圖表標題', labels: { x: '橫軸', y: '縱軸' }, drop: true });
         for (const svg of images(res.items)) expect(svg.startsWith('<?xml') || svg.startsWith('<svg')).toBe(true);
       }
     });

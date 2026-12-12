@@ -1,6 +1,7 @@
 // 範例資料：模擬一份班級問卷（含中文變數名稱、值標籤、遺漏值代碼），供示範與自動化測試使用。
 import type { CellValue } from '../engine/types';
 import { newId, type Dataset, type Measure, type ValueLabel, type VarType, type Variable } from './model';
+import { tx } from '../i18n';
 
 export interface SampleVar {
   name: string;
@@ -36,7 +37,7 @@ export function classData(n = 120, seed = 7): SampleVar[] {
   for (let i = 0; i < n; i++) {
     const g = r.int(1, 2);
     gender.push(g);
-    region.push(['北部', '中部', '南部'][r.int(0, 2)]);
+    region.push([tx('North'), tx('Central'), tx('South')][r.int(0, 2)]);
     grade.push(r.int(1, 4));
     const ability = r.normal();
     const h = Math.max(0, Math.round((6 + 2 * ability + 2 * r.normal()) * 10) / 10);
@@ -57,18 +58,18 @@ export function classData(n = 120, seed = 7): SampleVar[] {
       q[k].push(k === 2 ? 6 - s : s); // q3 為反向題
     }
   }
-  const likert = [1, 2, 3, 4, 5].map((v) => ({ value: v, label: ['非常不同意', '不同意', '普通', '同意', '非常同意'][v - 1] }));
+  const likert = [1, 2, 3, 4, 5].map((v) => ({ value: v, label: [tx('Strongly disagree'), tx('Disagree'), tx('Neutral'), tx('Agree'), tx('Strongly agree')][v - 1] }));
   return [
-    { name: '性別', values: gender, measure: 'nominal', valueLabels: [{ value: 1, label: '男' }, { value: 2, label: '女' }] },
-    { name: '地區', values: region },
-    { name: '年級', values: grade, measure: 'ordinal' },
-    { name: '及格', values: pass, measure: 'nominal', valueLabels: [{ value: 0, label: '不及格' }, { value: 1, label: '及格' }] },
-    { name: '期中考', values: mid, label: '期中考成績' },
-    { name: '期末考', values: fin, label: '期末考成績', missing: [999] },
-    { name: '讀書時數', values: hours },
-    { name: '前測', values: t1 },
-    { name: '後測', values: t2 },
-    { name: '追蹤', values: t3 },
+    { name: tx('gender'), values: gender, measure: 'nominal', valueLabels: [{ value: 1, label: tx('Male') }, { value: 2, label: tx('Female') }] },
+    { name: tx('region'), values: region },
+    { name: tx('year_level'), values: grade, measure: 'ordinal' },
+    { name: tx('passed'), values: pass, measure: 'nominal', valueLabels: [{ value: 0, label: tx('failed') }, { value: 1, label: tx('passed') }] },
+    { name: tx('midterm_exam'), values: mid, label: tx('Midterm exam score') },
+    { name: tx('final_exam'), values: fin, label: tx('Final exam score'), missing: [999] },
+    { name: tx('study_hours'), values: hours },
+    { name: tx('pretest'), values: t1 },
+    { name: tx('posttest'), values: t2 },
+    { name: tx('followup'), values: t3 },
     ...q.map((vals, k) => ({ name: `q${k + 1}`, values: vals, measure: 'ordinal' as const, valueLabels: likert })),
   ];
 }

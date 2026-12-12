@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { tx } from '../i18n';
 
 export function Modal(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -26,7 +27,7 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
       >
         <header className="modal-head">
           <h2>{props.title}</h2>
-          <button className="icon-btn modal-close" onClick={props.onClose} aria-label="關閉">
+          <button className="icon-btn modal-close" onClick={props.onClose} aria-label={tx('Close')}>
             ✕
           </button>
         </header>
@@ -38,8 +39,8 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
 }
 
 export function MeasureBadge({ measure }: { measure: 'nominal' | 'ordinal' | 'continuous' }) {
-  const text = measure === 'nominal' ? '名' : measure === 'ordinal' ? '序' : '連';
-  const full = measure === 'nominal' ? '名義 Nominal' : measure === 'ordinal' ? '次序 Ordinal' : '連續 Continuous';
+  const text = measure === 'nominal' ? tx('N') : measure === 'ordinal' ? tx('O') : tx('C');
+  const full = measure === 'nominal' ? tx('Nominal') : measure === 'ordinal' ? tx('Ordinal') : tx('Continuous');
   return (
     <span className={`badge badge-${measure}`} title={full} aria-label={full}>
       {text}

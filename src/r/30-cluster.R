@@ -153,7 +153,7 @@ pu_an_kmeans <- function(data, vars, k = 3, standardize = FALSE, init = "spss", 
     p <- gg$ggplot(d, gg$aes(x = var, y = y, group = cl, linetype = cl, shape = cl)) +
       gg$geom_line(colour = "grey15", linewidth = 0.6) + gg$geom_point(size = 3, colour = "black", fill = "white") +
       gg$scale_shape_manual(values = rep(c(21, 16, 24, 15, 23, 17, 25, 4), length.out = k)) +
-      gg$labs(x = NULL, y = if (isTRUE(standardize)) "集群中心（Z 分數）" else "集群中心", linetype = "集群", shape = "集群") + pu_theme() +
+      gg$labs(x = NULL, y = if (isTRUE(standardize)) pu_tx("Cluster centers (z scores)") else pu_tx("Cluster centers"), linetype = pu_tx("Cluster"), shape = pu_tx("Cluster")) + pu_theme() +
       gg$theme(legend.title = gg$element_text(margin = gg$margin(r = 10)), legend.key.width = grid::unit(28, "pt"))
     w <- max(480, min(900, 90 * length(vars) + 120)); h <- 360
     s <- svglite::svgstring(width = w / 72, height = h / 72, standalone = TRUE)
@@ -163,7 +163,7 @@ pu_an_kmeans <- function(data, vars, k = 3, standardize = FALSE, init = "spss", 
   }
   member <- rep(NA_real_, nrow(data)); member[m$ok] <- cl
   list(title = "K-Means Cluster Analysis", items = items,
-       saved = list(list(name = "集群", label = sprintf("K 平均數集群成員（%d 群）", k), values = member)))
+       saved = list(list(name = pu_tx("Cluster"), label = sprintf(pu_tx("K-means cluster membership (%d clusters)"), k), values = member)))
 }
 
 # 組內連結（SPSS 的 WAVERAGE）：每一步合併「合併後群內所有成對距離的平均」最小的兩群。
@@ -227,7 +227,7 @@ pu_an_hclust <- function(data, vars, method = "average", measure = "seuclid", po
                  stats::as.dist(1 - tcrossprod(xs) / outer(nr, nr))
                },
                stop("PU_BADMETHOD", call. = FALSE))
-  mlabel <- c(seuclid = "歐氏距離平方", euclid = "歐氏距離", block = "城市街區距離", chebychev = "Chebychev 距離", minkowski = "Minkowski 距離", pearson = "1 − Pearson 相關", cosine = "1 − 餘弦")[[measure]]
+  mlabel <- c(seuclid = pu_tx("Squared Euclidean distance"), euclid = pu_tx("Euclidean distance"), block = pu_tx("City-block distance"), chebychev = pu_tx("Chebychev distance"), minkowski = pu_tx("Minkowski distance"), pearson = pu_tx("1 − Pearson correlation"), cosine = pu_tx("1 − cosine"))[[measure]]
   hc <- if (method == "within") pu_hclust_within(dm) else stats::hclust(dm, method = hm)
   # Ward 法的係數為累積的組內誤差平方和（與 SPSS 相同）；其餘方法為合併時的距離（相似性量數則為相似性）
   coef <- if (method == "ward") cumsum(hc$height) / 2 else if (sim) 1 - hc$height else hc$height
@@ -277,12 +277,12 @@ pu_an_hclust <- function(data, vars, method = "average", measure = "seuclid", po
     graphics::par(mar = c(if (n <= 60) 3 else 1, 4.5, 1, 1), las = 1, mgp = c(3.3, 0.7, 0))
     # 觀察值不超過 60 個時在葉節點標出列號
     plot(hc, labels = if (n <= 60) case else FALSE, hang = -1, main = "", sub = "", xlab = "",
-         ylab = if (method == "ward") "合併距離（Ward）" else sprintf("合併距離（%s）", mlabel), cex = if (n <= 30) 0.85 else 0.6, cex.axis = 0.85, cex.lab = 0.95)
+         ylab = if (method == "ward") pu_tx("Fusion distance (Ward)") else sprintf(pu_tx("Fusion distance (%s)"), mlabel), cex = if (n <= 30) 0.85 else 0.6, cex.axis = 0.85, cex.lab = 0.95)
     if (k >= 2) tryCatch(stats::rect.hclust(hc, k = k, border = "grey45"), error = function(e) NULL)
     grDevices::dev.off()
     items[[length(items) + 1]] <- list(type = "image", name = "dend", title = "Dendrogram", svg = as.character(s()), width = w, height = h)
   }
   member <- rep(NA_real_, nrow(data)); member[m$ok] <- cl
   list(title = "Hierarchical Cluster Analysis", items = items,
-       saved = list(list(name = "集群", label = sprintf("階層集群成員（%d 群）", k), values = member)))
+       saved = list(list(name = pu_tx("Cluster"), label = sprintf(pu_tx("Hierarchical cluster membership (%d clusters)"), k), values = member)))
 }

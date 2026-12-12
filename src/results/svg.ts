@@ -1,3 +1,4 @@
+import { tx } from '../i18n';
 // R (svglite) 產生的 SVG 後處理與轉檔。前端只負責顯示與匯出，不重繪圖表。
 
 // svglite 的屬性用單引號包住，所以字型名稱必須用雙引號
@@ -30,7 +31,7 @@ export async function svgToPng(svg: string, width: number, height: number, scale
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('無法產生 PNG'))), 'image/png'));
+  return await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tx('Could not create PNG')))), 'image/png'));
 }
 
 export async function blobToDataUrl(blob: Blob): Promise<string> {

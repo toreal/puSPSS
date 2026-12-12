@@ -1,6 +1,7 @@
 // 合併檔案：新增觀察值（接在後面）與新增變數（依列順序或索引鍵配對）。
 // 只做資料搬移，不做任何統計計算。
 import { MAX_ROWS, MAX_VARS, newId, type CellValue, type Dataset, type Variable } from './model';
+import { tx } from '../i18n';
 
 export interface CasesPlan {
   /** 兩個檔案都有、類型相容的變數 */
@@ -42,11 +43,11 @@ export type CasesResult = { ds: Dataset; appended: number; added: string[] } | {
 export function mergeCases(a: Dataset, b: Dataset): CasesResult {
   const plan = planCases(a, b);
   if (plan.conflicts.length) {
-    return { error: `變數「${plan.conflicts.join('、')}」在一個檔案是數值、在另一個檔案是文字，無法合併。請先把其中一邊的類型改成一致，或更改變數名稱。` };
+    return { error: tx('Variable “{0}” is numeric in one file and text in the other, so it cannot be merged. Make the types match on one side, or rename the variable first.', plan.conflicts.join(tx(', '))) };
   }
-  if (b.nrow === 0) return { error: '另一個檔案沒有任何觀察值' };
-  if (a.nrow + b.nrow > MAX_ROWS) return { error: `合併後共有 ${(a.nrow + b.nrow).toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列` };
-  if (a.vars.length + plan.onlyOther.length > MAX_VARS) return { error: `合併後共有 ${a.vars.length + plan.onlyOther.length} 個變數，超過上限 ${MAX_VARS} 個` };
+  if (b.nrow === 0) return { error: tx('The other file has no cases') };
+  if (a.nrow + b.nrow > MAX_ROWS) return { error: tx('The merged data would have {0} rows, more than the limit of {1} rows', (a.nrow + b.nrow).toLocaleString(), MAX_ROWS.toLocaleString()) };
+  if (a.vars.length + plan.onlyOther.length > MAX_VARS) return { error: tx('The merged data would have {0} variables, more than the limit of {1}', a.vars.length + plan.onlyOther.length, MAX_VARS) };
   const bByName = new Map(b.vars.map((v) => [v.name, v]));
   const vars: Variable[] = [];
   const cols: Record<string, CellValue[]> = {};
@@ -105,14 +106,14 @@ export function mergeVariables(a: Dataset, b: Dataset, keys: string[], keepUnmat
   const bByName = new Map(b.vars.map((v) => [v.name, v]));
   for (const k of keys) {
     const x = aByName.get(k), y = bByName.get(k);
-    if (!x || !y) return { error: `索引鍵變數「${k}」必須同時存在於兩個檔案` };
-    if (isNum(x) !== isNum(y)) return { error: `索引鍵變數「${k}」在兩個檔案的類型不同（一個是數值、一個是文字）` };
+    if (!x || !y) return { error: tx('Key variable “{0}” must exist in both files', k) };
+    if (isNum(x) !== isNum(y)) return { error: tx('Key variable “{0}” has different types in the two files (one numeric, one text)', k) };
   }
   const incoming = b.vars.filter((v) => !keys.includes(v.name));
   const take = incoming.filter((v) => !aByName.has(v.name));
   const skipped = incoming.filter((v) => aByName.has(v.name)).map((v) => v.name);
-  if (!take.length) return { error: skipped.length ? '另一個檔案的變數名稱都與目前的資料重複，沒有可新增的變數' : '另一個檔案沒有可新增的變數' };
-  if (a.vars.length + take.length > MAX_VARS) return { error: `合併後共有 ${a.vars.length + take.length} 個變數，超過上限 ${MAX_VARS} 個` };
+  if (!take.length) return { error: skipped.length ? tx('All variable names in the other file already exist in the current data; there are no variables to add') : tx('The other file has no variables to add') };
+  if (a.vars.length + take.length > MAX_VARS) return { error: tx('The merged data would have {0} variables, more than the limit of {1}', a.vars.length + take.length, MAX_VARS) };
 
   // from[i]：合併後第 i 列取自目前資料集的第幾列（null 表示沒有）；with[i]：取自另一個檔案的第幾列
   const from: (number | null)[] = [];
@@ -136,8 +137,8 @@ export function mergeVariables(a: Dataset, b: Dataset, keys: string[], keepUnmat
     for (let j = 0; j < b.nrow; j++) {
       const key = keyOf(b, bKeys, j);
       if (index.has(key)) {
-        const shown = (JSON.parse(key) as CellValue[]).map((x) => (x === null ? '（遺漏值）' : String(x))).join('、');
-        return { error: `另一個檔案的索引鍵有重複值（例如 ${shown}，第 ${index.get(key)! + 1} 列與第 ${j + 1} 列），無法判斷要對應哪一列。索引鍵在另一個檔案必須是唯一的。` };
+        const shown = (JSON.parse(key) as CellValue[]).map((x) => (x === null ? tx('(missing)') : String(x))).join(tx(', '));
+        return { error: tx('The key has duplicate values in the other file (e.g. {0}, rows {1} and {2}), so the matching row cannot be determined. Keys must be unique in the other file.', shown, index.get(key)! + 1, j + 1) };
       }
       index.set(key, j);
     }
@@ -162,7 +163,7 @@ export function mergeVariables(a: Dataset, b: Dataset, keys: string[], keepUnmat
     }
   }
   const nrow = from.length;
-  if (nrow > MAX_ROWS) return { error: `合併後共有 ${nrow.toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列` };
+  if (nrow > MAX_ROWS) return { error: tx('The merged data would have {0} rows, more than the limit of {1} rows', nrow.toLocaleString(), MAX_ROWS.toLocaleString()) };
 
   const vars: Variable[] = [...a.vars];
   const cols: Record<string, CellValue[]> = {};

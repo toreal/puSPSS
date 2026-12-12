@@ -1,7 +1,8 @@
 // 把 R 回傳的結構化表格轉成可顯示的表格模型（APA 樣式）。
 // 這裡只做排版：折疊列、數字格式、翻譯；不做任何統計計算。
 import type { RCell, RColumn, RTable } from '../engine/types';
-import { tr, type TermLang } from './i18n';
+import { termLang, tr, type TermLang } from './i18n';
+import { tx } from '../i18n';
 
 export interface FormatSettings {
   /** 統計量小數位數 */
@@ -169,7 +170,7 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
         const v = c.cell.v;
         let text: string;
         if (typeof v === 'number') text = c.col.type === 'text' ? String(v) : formatNumber(v, c.col, st);
-        else if (typeof v === 'boolean') text = v ? '是' : '否';
+        else if (typeof v === 'boolean') text = v ? tx('Yes') : tx('No');
         else if (v === 'NaN' || v === 'Inf' || v === '-Inf') text = c.col.type === 'text' ? String(v) : v === 'NaN' ? 'NaN' : v === 'Inf' ? '∞' : '-∞';
         else text = c.col.type === 'text' ? term(String(v)) : String(v);
         if (c.cell.sy) text += c.cell.sy;
@@ -190,7 +191,7 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
   }
 
   const footnotes = notes.map((n, i) => `${String.fromCharCode(97 + (i % 26))} ${n}`);
-  const general = t.notes.map((n) => `註：${sanitizeHtml(tr(plainText(n) === n ? n : n, st.termLang))}`);
+  const general = t.notes.map((n) => sanitizeHtml(tr(n, st.termLang)));
   return {
     title: term(t.title),
     head,
@@ -201,14 +202,13 @@ export function toDisplay(t: RTable, st: FormatSettings, labels: Record<string, 
 }
 
 function translateNoteHtml(lang: TermLang) {
-  return (s: string) => {
+  return (raw: string) => {
     // 含 HTML 的註解（例如 Hₐ μ<sub>男</sub>）先以純文字比對翻譯，比對不到再保留原樣
-    const raw = s.replace(/^註：/, '');
     const plain = plainText(raw);
     const t = tr(plain, lang);
-    if (t !== plain && plain === raw) return `註：${t}`;
-    if (/^Hₐ /.test(plain) && lang !== 'en') return `註：對立假設 ${raw.replace('Measure 1 - Measure 2', '測量 1 − 測量 2')}`;
-    return s;
+    if (t !== plain && plain === raw) return tx('Note: {0}', t);
+    if (/^Hₐ /.test(plain) && termLang(lang) !== 'en') return tx('Note: {0}', tx('Alternative hypothesis {0}', raw.replace('Measure 1 - Measure 2', tx('Measure 1 − Measure 2'))));
+    return tx('Note: {0}', raw);
   };
 }
 

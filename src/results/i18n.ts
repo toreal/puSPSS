@@ -1,6 +1,8 @@
 // jmv 輸出為英文；這裡把統計術語轉成國內教科書常用譯名。
 // 找不到對照時保留英文原文，所以新增分析時就算沒補翻譯也不會出錯。
 
+import { getLang } from '../i18n';
+
 export type TermLang = 'zh' | 'both' | 'en';
 
 const EXACT: Record<string, string> = {
@@ -394,8 +396,14 @@ function lookup(s: string): string | null {
   return null;
 }
 
+/** 實際使用的術語語言：術語對照只有中文，介面不是中文時一律用 jmv 的英文原文 */
+export function termLang(lang: TermLang): TermLang {
+  return getLang() === 'zh' ? lang : 'en';
+}
+
 /** 翻譯一個 jmv 字串；lang 決定只顯示中文、中英對照或英文原文 */
 export function tr(s: string, lang: TermLang = 'zh'): string {
+  lang = termLang(lang);
   if (!s || lang === 'en') return s;
   const zh = lookup(s.trim());
   if (zh === null || zh === s) return s;

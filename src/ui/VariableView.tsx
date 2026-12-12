@@ -5,6 +5,7 @@ import { describeTransform } from '../data/transforms';
 import { parseMissingCodes } from '../data/io';
 import { useStore } from './hooks';
 import { Modal } from './Modal';
+import { tx } from '../i18n';
 
 function TextCell(props: { value: string; onCommit: (v: string) => string | null | void; label: string; placeholder?: string }) {
   const [text, setText] = useState(props.value);
@@ -69,23 +70,23 @@ function ValueLabelsDialog({ variable, onClose }: { variable: Variable; onClose:
   };
   return (
     <Modal
-      title={`值標籤：${variable.name}`}
+      title={tx('Value Labels: {0}', variable.name)}
       onClose={onClose}
       footer={
         <>
-          <button onClick={onClose}>取消</button>
+          <button onClick={onClose}>{tx('Cancel')}</button>
           <button className="primary" onClick={save}>
-            確定
+            {tx('OK')}
           </button>
         </>
       }
     >
-      <p className="hint">為數值代碼加上文字說明，例如 1 = 男、2 = 女。標籤留白的列不會儲存。</p>
+      <p className="hint">{tx('Give numeric codes a text description, e.g. 1 = Male, 2 = Female. Rows with a blank label are not saved.')}</p>
       <table className="mini-table">
         <thead>
           <tr>
-            <th style={{ width: 110 }}>值</th>
-            <th>標籤</th>
+            <th style={{ width: 110 }}>{tx('Value')}</th>
+            <th>{tx('Label')}</th>
             <th style={{ width: 36 }} />
           </tr>
         </thead>
@@ -93,13 +94,13 @@ function ValueLabelsDialog({ variable, onClose }: { variable: Variable; onClose:
           {rows.map((r, i) => (
             <tr key={i}>
               <td>
-                <input aria-label={`第 ${i + 1} 個值`} value={r.value} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+                <input aria-label={tx('Value {0}', i + 1)} value={r.value} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
               </td>
               <td>
-                <input aria-label={`第 ${i + 1} 個標籤`} value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                <input aria-label={tx('Label {0}', i + 1)} value={r.label} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
               </td>
               <td>
-                <button className="icon-btn" aria-label="刪除這一列" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                <button className="icon-btn" aria-label={tx('Delete This Row')} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
                   ✕
                 </button>
               </td>
@@ -107,7 +108,7 @@ function ValueLabelsDialog({ variable, onClose }: { variable: Variable; onClose:
           ))}
         </tbody>
       </table>
-      <button onClick={() => setRows([...rows, { value: '', label: '' }])}>＋ 新增一列</button>
+      <button onClick={() => setRows([...rows, { value: '', label: '' }])}>{tx('+ Add row')}</button>
     </Modal>
   );
 }
@@ -133,13 +134,13 @@ export function VariableView(props: { focusId: string | null }) {
         <thead>
           <tr>
             <th style={{ width: 40 }}>#</th>
-            <th style={{ width: 150 }}>名稱</th>
-            <th style={{ width: 92 }}>類型</th>
-            <th style={{ width: 112 }}>測量尺度</th>
-            <th>標籤</th>
-            <th style={{ width: 190 }}>值標籤</th>
-            <th style={{ width: 130 }}>遺漏值</th>
-            <th style={{ width: 74 }}>小數位數</th>
+            <th style={{ width: 150 }}>{tx('Name')}</th>
+            <th style={{ width: 92 }}>{tx('Type')}</th>
+            <th style={{ width: 112 }}>{tx('Measure')}</th>
+            <th>{tx('Label')}</th>
+            <th style={{ width: 190 }}>{tx('Value labels')}</th>
+            <th style={{ width: 130 }}>{tx('Missing values')}</th>
+            <th style={{ width: 74 }}>{tx('Decimals')}</th>
             <th style={{ width: 104 }} />
           </tr>
         </thead>
@@ -148,53 +149,53 @@ export function VariableView(props: { focusId: string | null }) {
             <tr key={v.id} ref={(el) => void (rowRefs.current[v.id] = el)} className={props.focusId === v.id ? 'hl' : ''}>
               <td className="idx">{i + 1}</td>
               <td>
-                <TextCell label={`變數 ${i + 1} 名稱`} value={v.name} onCommit={(name) => store.updateVariable(v.id, { name })} />
+                <TextCell label={tx('Variable {0} name', i + 1)} value={v.name} onCommit={(name) => store.updateVariable(v.id, { name })} />
                 {v.transform && (
                   <div className="rule" title={describeTransform(v.transform, store.ds)}>
                     ƒ {describeTransform(v.transform, store.ds)}
                   </div>
                 )}
-                {store.transformErrors[v.id] && <div className="field-error">規則無法計算：{store.transformErrors[v.id]}</div>}
+                {store.transformErrors[v.id] && <div className="field-error">{tx('Rule cannot be computed: ')}{store.transformErrors[v.id]}</div>}
               </td>
               <td>
-                <select aria-label={`${v.name} 類型`} value={v.type} disabled={!!v.transform} onChange={(e) => store.updateVariable(v.id, { type: e.target.value as VarType })}>
-                  <option value="numeric">數值</option>
-                  <option value="text">文字</option>
-                  <option value="date">日期</option>
+                <select aria-label={tx('{0} type', v.name)} value={v.type} disabled={!!v.transform} onChange={(e) => store.updateVariable(v.id, { type: e.target.value as VarType })}>
+                  <option value="numeric">{tx('Numeric')}</option>
+                  <option value="text">{tx('Text')}</option>
+                  <option value="date">{tx('Date')}</option>
                 </select>
               </td>
               <td>
                 <select
-                  aria-label={`${v.name} 測量尺度`}
+                  aria-label={tx('{0} measurement level', v.name)}
                   value={v.measure}
                   onChange={(e) => {
                     const err = store.updateVariable(v.id, { measure: e.target.value as Measure });
                     if (err) store.notify(err, 'error');
                   }}
                 >
-                  <option value="nominal">名義 Nominal</option>
-                  <option value="ordinal">次序 Ordinal</option>
+                  <option value="nominal">{tx('Nominal')}</option>
+                  <option value="ordinal">{tx('Ordinal')}</option>
                   <option value="continuous" disabled={v.type !== 'numeric'}>
-                    連續 Continuous
+                    {tx('Continuous')}
                   </option>
                 </select>
               </td>
               <td>
-                <TextCell label={`${v.name} 標籤`} value={v.label} placeholder="變數的說明文字" onCommit={(label) => store.updateVariable(v.id, { label })} />
+                <TextCell label={tx('{0} label', v.name)} value={v.label} placeholder={tx('Description of the variable')} onCommit={(label) => store.updateVariable(v.id, { label })} />
               </td>
               <td>
-                <button className="link-btn" onClick={() => setLabelsFor(v.id)} title="編輯值標籤">
-                  {v.valueLabels.length ? v.valueLabels.slice(0, 3).map((l) => `${l.value}=${l.label}`).join('、') + (v.valueLabels.length > 3 ? '…' : '') : '（無）'}
+                <button className="link-btn" onClick={() => setLabelsFor(v.id)} title={tx('Edit value labels')}>
+                  {v.valueLabels.length ? v.valueLabels.slice(0, 3).map((l) => `${l.value}=${l.label}`).join(tx(', ')) + (v.valueLabels.length > 3 ? '…' : '') : tx('(none)')}
                 </button>
               </td>
               <td>
                 <TextCell
-                  label={`${v.name} 遺漏值`}
+                  label={tx('{0} missing values', v.name)}
                   value={v.missing.join(', ')}
-                  placeholder="例如 99, -1"
+                  placeholder={tx('e.g. 99, -1')}
                   onCommit={(t) => {
                     const codes = parseMissingCodes(t);
-                    if (v.type === 'numeric' && codes.some((c) => typeof c !== 'number')) return '數值變數的遺漏值代碼必須是數字';
+                    if (v.type === 'numeric' && codes.some((c) => typeof c !== 'number')) return tx('Missing value codes of a numeric variable must be numbers');
                     return store.updateVariable(v.id, { missing: codes });
                   }}
                 />
@@ -202,7 +203,7 @@ export function VariableView(props: { focusId: string | null }) {
               <td>
                 <input
                   type="number"
-                  aria-label={`${v.name} 小數位數`}
+                  aria-label={tx('{0} decimals', v.name)}
                   min={0}
                   max={8}
                   disabled={v.type !== 'numeric'}
@@ -211,13 +212,13 @@ export function VariableView(props: { focusId: string | null }) {
                 />
               </td>
               <td className="row-actions">
-                <button className="icon-btn" aria-label={`${v.name} 上移`} title="上移" disabled={i === 0} onClick={() => store.moveVariable(v.id, -1)}>
+                <button className="icon-btn" aria-label={tx('Move {0} up', v.name)} title={tx('Move up')} disabled={i === 0} onClick={() => store.moveVariable(v.id, -1)}>
                   ↑
                 </button>
-                <button className="icon-btn" aria-label={`${v.name} 下移`} title="下移" disabled={i === store.ds.vars.length - 1} onClick={() => store.moveVariable(v.id, 1)}>
+                <button className="icon-btn" aria-label={tx('Move {0} down', v.name)} title={tx('Move down')} disabled={i === store.ds.vars.length - 1} onClick={() => store.moveVariable(v.id, 1)}>
                   ↓
                 </button>
-                <button className="icon-btn danger" aria-label={`刪除變數 ${v.name}`} title="刪除變數" onClick={() => store.deleteVariable(v.id)}>
+                <button className="icon-btn danger" aria-label={tx('Delete variable {0}', v.name)} title={tx('Delete Variable')} onClick={() => store.deleteVariable(v.id)}>
                   ✕
                 </button>
               </td>
@@ -226,8 +227,8 @@ export function VariableView(props: { focusId: string | null }) {
         </tbody>
       </table>
       <div className="varview-foot">
-        <button onClick={() => void store.addVariable()}>＋ 新增變數</button>
-        <span className="hint">共 {store.ds.vars.length} 個變數。修改測量尺度會影響變數可以放入哪些分析欄位。</span>
+        <button onClick={() => void store.addVariable()}>{tx('+ Add variable')}</button>
+        <span className="hint">{tx('Total:')} {store.ds.vars.length} {tx('variables. Changing the measurement level affects which analysis fields a variable can be placed in.')}</span>
       </div>
       {labelVar && <ValueLabelsDialog variable={labelVar} onClose={() => setLabelsFor(null)} />}
     </div>

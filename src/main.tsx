@@ -21,6 +21,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
         const go = () => {
           if (store.engineStatus.state !== 'ready') return false;
           reg.active?.postMessage({ type: 'precache' });
+          // 3D 圖的繪圖程式平常用到才載入；這裡先抓一次，之後離線也能畫
+          void import('./plot3d/scene').catch(() => undefined);
           return true;
         };
         if (!go()) {

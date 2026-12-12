@@ -7,22 +7,23 @@ import { runSyntax, type SyntaxMessage } from '../syntax/run';
 import { SUPPORTED_COMMANDS } from '../syntax/spss';
 import { useStore } from './hooks';
 import { Modal } from './Modal';
+import { tx } from '../i18n';
 
-const EXAMPLE = `* 每個指令以句點結尾；* 開頭的是註解。
-DO IF (期末考 >= 80).
-  COMPUTE 等第 = 3.
-ELSE IF (期末考 >= 60).
-  COMPUTE 等第 = 2.
+const EXAMPLE = `* Each command ends with a period; lines starting with * are comments.
+DO IF (final_exam >= 80).
+  COMPUTE score_band = 3.
+ELSE IF (final_exam >= 60).
+  COMPUTE score_band = 2.
 ELSE.
-  COMPUTE 等第 = 1.
+  COMPUTE score_band = 1.
 END IF.
 TEMPORARY.
-SELECT IF (性別 = 1).
-FREQUENCIES VARIABLES=性別 年級.
-DESCRIPTIVES VARIABLES=期中考 期末考 /STATISTICS=MEAN STDDEV MIN MAX.
-T-TEST GROUPS=性別(1 2) /VARIABLES=期末考.
-ONEWAY 期末考 BY 年級 /POSTHOC=SCHEFFE LSD.
-REGRESSION /DEPENDENT 期末考 /METHOD=STEPWISE 期中考 讀書時數 前測.`;
+SELECT IF (gender = 1).
+FREQUENCIES VARIABLES=gender year_level.
+DESCRIPTIVES VARIABLES=midterm_exam final_exam /STATISTICS=MEAN STDDEV MIN MAX.
+T-TEST GROUPS=gender(1 2) /VARIABLES=final_exam.
+ONEWAY final_exam BY year_level /POSTHOC=SCHEFFE LSD.
+REGRESSION /DEPENDENT final_exam /METHOD=STEPWISE midterm_exam study_hours pretest.`;
 
 const STORE_KEY = 'pustat.syntax';
 function remembered(): string {
@@ -100,12 +101,12 @@ export function SyntaxDialog(props: { onClose: () => void }) {
   const errors = log.filter((m) => m.kind === 'error').length;
   return (
     <Modal
-      title="SPSS 語法"
+      title={tx('SPSS Syntax')}
       wide
       onClose={props.onClose}
       footer={
         <>
-          <span className="hint grow">Ctrl+Enter 執行；Tab 採用提示</span>
+          <span className="hint grow">{tx('Ctrl+Enter to run; Tab to accept a suggestion')}</span>
           <input
             ref={file}
             type="file"
@@ -119,18 +120,18 @@ export function SyntaxDialog(props: { onClose: () => void }) {
               setLog([]);
             }}
           />
-          <button onClick={() => file.current?.click()} title="開啟 SPSS 語法檔（.sps）">
-            開啟…
+          <button onClick={() => file.current?.click()} title={tx('Open an SPSS syntax file (.sps)')}>
+            {tx('Open…')}
           </button>
-          <button onClick={() => download(text, `${store.fileName || '語法'}.sps`, 'text/plain;charset=utf-8')} disabled={!text.trim()} title="把語法存成 .sps 檔">
-            儲存
+          <button onClick={() => download(text, `${store.fileName || tx('Syntax')}.sps`, 'text/plain;charset=utf-8')} disabled={!text.trim()} title={tx('Save the syntax as a .sps file')}>
+            {tx('Save')}
           </button>
-          <button onClick={() => setText(EXAMPLE)} title="填入一段範例語法（變數名稱以範例資料為準）">
-            範例
+          <button onClick={() => setText(tx(EXAMPLE))} title={tx('Insert example syntax (variable names follow the sample data)')}>
+            {tx('Example')}
           </button>
-          <button onClick={props.onClose}>關閉</button>
+          <button onClick={props.onClose}>{tx('Close')}</button>
           <button className="primary" onClick={() => void run()} disabled={running || !text.trim() || store.ds.vars.length === 0}>
-            執行
+            {tx('Run')}
           </button>
         </>
       }
@@ -147,11 +148,11 @@ export function SyntaxDialog(props: { onClose: () => void }) {
         <textarea
           ref={area}
           className="syntax-input"
-          aria-label="SPSS 語法"
+          aria-label={tx('SPSS Syntax')}
           spellCheck={false}
           autoFocus
           wrap="off"
-          placeholder={'在這裡輸入或貼上 SPSS 語法，例如：\nFREQUENCIES VARIABLES=性別.'}
+          placeholder={tx('Type or paste SPSS syntax here, for example:\nFREQUENCIES VARIABLES=gender.')}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -185,43 +186,41 @@ export function SyntaxDialog(props: { onClose: () => void }) {
           }}
         />
       </div>
-      <div className="syntax-hints" aria-label="自動完成的提示" role="listbox">
+      <div className="syntax-hints" aria-label={tx('Autocomplete suggestions')} role="listbox">
         {hints ? (
           hints.items.map((it, i) => (
-            <button key={it.text} role="option" aria-selected={i === pick} className={`hint-item ${it.kind}${i === pick ? ' on' : ''}`} onMouseDown={(e) => (e.preventDefault(), accept(i))} title={it.kind === 'variable' ? '變數' : it.kind === 'command' ? '指令' : '關鍵字'}>
+            <button key={it.text} role="option" aria-selected={i === pick} className={`hint-item ${it.kind}${i === pick ? ' on' : ''}`} onMouseDown={(e) => (e.preventDefault(), accept(i))} title={it.kind === 'variable' ? tx('Variables') : it.kind === 'command' ? tx('Command') : tx('Keyword')}>
               {it.text}
             </button>
           ))
         ) : (
-          <span className="hint">輸入時會提示指令、變數名稱與常用關鍵字</span>
+          <span className="hint">{tx('Commands, variable names and common keywords are suggested as you type')}</span>
         )}
       </div>
       {log.length > 0 && (
-        <ul className="syntax-log" aria-label="執行結果" role="status">
+        <ul className="syntax-log" aria-label={tx('Run log')} role="status">
           {log.map((m, i) => (
             <li key={i} className={m.kind}>
-              <span className="where">第 {m.line} 行</span>
+              <span className="where">{tx('Line {0}', m.line)}</span>
               <code>{m.head}</code>
               <span>
-                {m.kind === 'ok' ? '✓ ' : m.kind === 'error' ? '✕ ' : '註：'}
+                {m.kind === 'ok' ? '✓ ' : m.kind === 'error' ? '✕ ' : tx('Note: ')}
                 {m.text}
               </span>
             </li>
           ))}
         </ul>
       )}
-      {log.length > 0 && errors === 0 && <p className="hint">全部執行完成，結果已加到右側的結果檢視器。</p>}
+      {log.length > 0 && errors === 0 && <p className="hint">{tx('All commands have run; the results were added to the output viewer on the right.')}</p>}
       <details className="syntax-help">
-        <summary>支援的指令（SPSS 語法的子集）</summary>
-        <p className="hint">{SUPPORTED_COMMANDS.join('、')}</p>
-        <p className="hint">變數清單可以用「a TO c」與 ALL；變數名稱不分大小寫。每個指令只支援最常用的子指令，其餘會被忽略。</p>
+        <summary>{tx('Supported commands (a subset of SPSS syntax)')}</summary>
+        <p className="hint">{SUPPORTED_COMMANDS.join(tx(', '))}</p>
+        <p className="hint">{tx('Variable lists may use “a TO c” and ALL; variable names are not case-sensitive. Each command supports only its most common subcommands; the rest are ignored.')}</p>
         <p className="hint">
-          分割（SPLIT FILE）、加權（WEIGHT）與篩選（FILTER、SELECT IF）與 SPSS 一樣逐段生效：每個分析採用執行到它那一行時的設定。設定與語法結束時不同的結果，會把當時的設定固定在結果上（結果卡片上有說明，可以解除）。TEMPORARY
-          之後的 SELECT IF、SPLIT FILE、WEIGHT 只用於下一個分析。
+          {tx('Splitting (SPLIT FILE), weighting (WEIGHT) and filtering (FILTER, SELECT IF) take effect step by step as in SPSS: each analysis uses the settings in force when its line is run. Results whose settings differ from those at the end of the syntax have those settings pinned to them (explained on the result card; this can be released). SELECT IF, SPLIT FILE and WEIGHT after TEMPORARY apply only to the next analysis.')}
         </p>
         <p className="hint">
-          結構：DO IF／ELSE IF／ELSE／END IF、LOOP／END LOOP（可用 BREAK）、DO REPEAT／END REPEAT、巨集 DEFINE／!ENDDEFINE（!TOKENS、!CHAREND、!ENCLOSE、!CMDEND、!DO、!IF、!LET、!CONCAT）。資料管理：AGGREGATE、VARSTOCASES、CASESTOVARS、FLIP。
-          在分析對話框按「貼上語法」，可以把目前的設定轉成 SPSS 語法放進這個視窗。語法會記在這個瀏覽器裡，下次開啟時還在。
+          {tx('Structures: DO IF/ELSE IF/ELSE/END IF, LOOP/END LOOP (BREAK allowed), DO REPEAT/END REPEAT, macros DEFINE/!ENDDEFINE (!TOKENS, !CHAREND, !ENCLOSE, !CMDEND, !DO, !IF, !LET, !CONCAT). Data management: AGGREGATE, VARSTOCASES, CASESTOVARS, FLIP. Click “Paste Syntax” in an analysis dialog to convert the current settings to SPSS syntax and put it in this window. The syntax is remembered in this browser and will still be here next time.')}
         </p>
       </details>
     </Modal>

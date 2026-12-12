@@ -9,6 +9,7 @@ import { b, chartText, defaultBuild, rValue, vars } from './defs/common';
 import { CUSTOM } from './defs/custom';
 import { REGRESSION } from './defs/regression';
 import { SCALE } from './defs/scale';
+import { tx } from '../i18n';
 
 export { defaultBuild, vars };
 
@@ -24,9 +25,9 @@ const CHART_KIND: Record<string, ChartSpec['kind']> = {
 };
 
 const CHART_TEXT: OptionDef[] = [
-  { name: 'title', type: 'text', label: '圖表標題', default: '', group: '標題與座標軸', placeholder: '（無）' },
-  { name: 'xlab', type: 'text', label: 'X 軸標籤', default: '', group: '標題與座標軸', placeholder: '（自動）' },
-  { name: 'ylab', type: 'text', label: 'Y 軸標籤', default: '', group: '標題與座標軸', placeholder: '（自動）' },
+  { name: 'title', type: 'text', label: 'Chart title', default: '', group: 'Titles and axes', placeholder: '(none)' },
+  { name: 'xlab', type: 'text', label: 'X axis label', default: '', group: 'Titles and axes', placeholder: '(auto)' },
+  { name: 'ylab', type: 'text', label: 'Y axis label', default: '', group: 'Titles and axes', placeholder: '(auto)' },
 ];
 
 
@@ -35,69 +36,69 @@ const CHART_STYLE: OptionDef[] = [
   {
     name: 'palette',
     type: 'choice',
-    label: '配色',
+    label: 'Color scheme',
     default: 'grey',
     choices: [
-      { value: 'grey', label: '灰階（印成黑白仍可辨識）' },
-      { value: 'color', label: '彩色' },
+      { value: 'grey', label: 'Grayscale (still readable when printed in black and white)' },
+      { value: 'color', label: 'Color' },
     ],
-    group: '外觀（圖表編輯器）',
+    group: 'Appearance (chart editor)',
   },
   {
     name: 'color',
     type: 'choice',
-    label: '長條／盒子的顏色（沒有分組時）',
+    label: 'Bar/box color (when not grouped)',
     default: '',
     choices: [
-      { value: '', label: '依配色' },
-      { value: '#4477AA', label: '藍' },
-      { value: '#228833', label: '綠' },
-      { value: '#EE6677', label: '紅' },
-      { value: '#CCBB44', label: '黃' },
-      { value: '#AA3377', label: '紫' },
-      { value: '#66CCEE', label: '淺藍' },
-      { value: '#FFFFFF', label: '白（只有外框）' },
-      { value: '#555555', label: '深灰' },
+      { value: '', label: 'Follow color scheme' },
+      { value: '#4477AA', label: 'Blue' },
+      { value: '#228833', label: 'Green' },
+      { value: '#EE6677', label: 'Red' },
+      { value: '#CCBB44', label: 'Yellow' },
+      { value: '#AA3377', label: 'Purple' },
+      { value: '#66CCEE', label: 'Light blue' },
+      { value: '#FFFFFF', label: 'White (outline only)' },
+      { value: '#555555', label: 'Dark gray' },
     ],
-    group: '外觀（圖表編輯器）',
+    group: 'Appearance (chart editor)',
   },
-  { name: 'fontSize', type: 'number', label: '字級 (pt)', default: 13, min: 7, max: 28, step: 1, group: '外觀（圖表編輯器）' },
+  { name: 'fontSize', type: 'number', label: 'Font size (pt)', default: 13, min: 7, max: 28, step: 1, group: 'Appearance (chart editor)' },
   {
     name: 'font',
     type: 'choice',
-    label: '字型',
+    label: 'Font',
     default: 'sans',
     choices: [
-      { value: 'sans', label: '黑體（無襯線）' },
-      { value: 'serif', label: '明體（襯線）' },
+      { value: 'sans', label: 'Sans-serif' },
+      { value: 'serif', label: 'Serif' },
     ],
-    group: '外觀（圖表編輯器）',
+    group: 'Appearance (chart editor)',
   },
   {
     name: 'legend',
     type: 'choice',
-    label: '圖例位置',
+    label: 'Legend position',
     default: '',
     choices: [
-      { value: '', label: '自動' },
-      { value: 'bottom', label: '下方' },
-      { value: 'right', label: '右側' },
-      { value: 'top', label: '上方' },
-      { value: 'none', label: '不顯示' },
+      { value: '', label: 'Auto' },
+      { value: 'bottom', label: 'Bottom' },
+      { value: 'right', label: 'Right' },
+      { value: 'top', label: 'Top' },
+      { value: 'none', label: 'Hidden' },
     ],
-    group: '外觀（圖表編輯器）',
+    group: 'Appearance (chart editor)',
   },
-  b('grid', '顯示格線', false, '外觀（圖表編輯器）'),
-  b('labels', '在長條上標示數值', false, '外觀（圖表編輯器）'),
-  b('flip', '橫向（長條圖、盒鬚圖）', false, '外觀（圖表編輯器）'),
-  { name: 'ymin', type: 'text', label: 'Y 軸最小值', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'ymax', type: 'text', label: 'Y 軸最大值', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'ystep', type: 'text', label: 'Y 軸刻度間距', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'xmin', type: 'text', label: 'X 軸最小值（直方圖、散佈圖）', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'xmax', type: 'text', label: 'X 軸最大值（直方圖、散佈圖）', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'xstep', type: 'text', label: 'X 軸刻度間距（直方圖、散佈圖）', default: '', group: '座標軸刻度', placeholder: '（自動）' },
-  { name: 'width', type: 'number', label: '圖寬 (px)', default: 480, min: 240, max: 1200, step: 20, group: '座標軸刻度' },
-  { name: 'height', type: 'number', label: '圖高 (px)', default: 360, min: 180, max: 1200, step: 20, group: '座標軸刻度' },
+  b('grid', 'Show gridlines', false, 'Appearance (chart editor)'),
+  b('labels', 'Show values on bars', false, 'Appearance (chart editor)'),
+  b('flip', 'Horizontal (bar chart, boxplot)', false, 'Appearance (chart editor)'),
+  { name: 'ymin', type: 'text', label: 'Y axis minimum', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'ymax', type: 'text', label: 'Y axis maximum', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'ystep', type: 'text', label: 'Y axis tick interval', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'xmin', type: 'text', label: 'X axis minimum (histogram, scatterplot)', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'xmax', type: 'text', label: 'X axis maximum (histogram, scatterplot)', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'xstep', type: 'text', label: 'X axis tick interval (histogram, scatterplot)', default: '', group: 'Axis scale', placeholder: '(auto)' },
+  { name: 'width', type: 'number', label: 'Chart width (px)', default: 480, min: 240, max: 1200, step: 20, group: 'Axis scale' },
+  { name: 'height', type: 'number', label: 'Chart height (px)', default: 360, min: 180, max: 1200, step: 20, group: 'Axis scale' },
 ];
 
 /** 把外觀選項整理成 ChartSpec.style；全部維持預設時回傳 undefined（R 端沿用原本的樣式） */
@@ -119,15 +120,19 @@ export function chartStyle(o: AnalysisOptions): ChartStyle | undefined {
   return Object.keys(st).length ? st : undefined;
 }
 
+/** 不套用圖表編輯器外觀設定的圖表（散佈圖矩陣由 R 的基本繪圖畫、3D 散佈圖由前端畫） */
+const NO_STYLE = new Set(['chartScatMat', 'chartScatter3D']);
+const ZLAB: OptionDef = { name: 'zlab', type: 'text', label: 'Z axis label', default: '', group: 'Titles and axes', placeholder: '(auto)' };
+
 for (const def of ANALYSES) {
   if (def.fn !== null) continue;
-  def.options = [...def.options, ...CHART_TEXT, ...(def.id === 'chartScatMat' ? [] : CHART_STYLE)];
+  def.options = [...def.options, ...CHART_TEXT, ...(def.id === 'chartScatter3D' ? [ZLAB] : []), ...(NO_STYLE.has(def.id) ? [] : CHART_STYLE)];
   if (def.build) {
     // 已有自訂組裝的圖表：補上外觀與尺寸
     const inner = def.build;
     def.build = function (o, ctx) {
       const built = inner.call(def, o, ctx);
-      if (built.kind === 'chart' && def.id !== 'chartScatMat') {
+      if (built.kind === 'chart' && !NO_STYLE.has(def.id)) {
         const st = chartStyle(o);
         if (st) built.spec.style = st;
         if (typeof o.opts.width === 'number' && o.opts.width !== 480) built.spec.width = o.opts.width;
@@ -139,7 +144,7 @@ for (const def of ANALYSES) {
   }
   def.build = function (o) {
     for (const s of def.slots) {
-      if (!s.optional && vars(o, s.name).length === 0) return { kind: 'incomplete', message: `請指定「${s.label}」` };
+      if (!s.optional && vars(o, s.name).length === 0) return { kind: 'incomplete', message: tx('Specify “{0}”', tx(s.label)) };
     }
     const one = (k: string) => vars(o, k)[0];
     return {
@@ -170,55 +175,56 @@ export const ANALYSIS_BY_ID: Record<string, AnalysisDef> = Object.fromEntries(AN
  * [分組, 選單名稱]
  */
 const SPSS_MENU: Record<string, [string, string]> = {
-  frequencies: ['敘述統計', '次數分配表'],
-  descriptives: ['敘述統計', '描述性統計量'],
-  contTables: ['敘述統計', '交叉表（卡方獨立性檢定）'],
-  ttestOneS: ['比較平均數法', '單一樣本 T 檢定'],
-  ttestIS: ['比較平均數法', '獨立樣本 T 檢定'],
-  ttestPS: ['比較平均數法', '成對樣本 T 檢定'],
-  anovaOneW: ['比較平均數法', '單因子變異數分析'],
-  anova: ['一般線性模型', '單變量'],
-  mancova: ['一般線性模型', '多變量'],
-  anovaRM: ['一般線性模型', '重複量數'],
-  corrMatrix: ['相關', '雙變數'],
-  corrPart: ['相關', '偏相關'],
-  linReg: ['迴歸', '線性'],
-  stepReg: ['迴歸', '線性（逐步選取）'],
-  mixed: ['混合模型', '線性'],
-  discrim: ['分類', '區別'],
-  survKM: ['存活分析', 'Kaplan-Meier'],
-  survCox: ['存活分析', 'Cox 迴歸'],
-  logRegBin: ['迴歸', '二元 Logistic'],
-  logRegMulti: ['迴歸', '多項式 Logistic'],
-  logRegOrd: ['迴歸', '次序的'],
-  logLinear: ['對數線性', '一般化'],
-  clusterKM: ['分類', 'K 平均數集群'],
-  clusterH: ['分類', '階層集群分析'],
-  efa: ['維度縮減', '因子（探索性因素分析）'],
-  pca: ['維度縮減', '因子（主成分分析）'],
-  reliability: ['尺度', '信度分析'],
-  cfa: ['尺度', '驗證性因素分析'],
-  propTestN: ['無母數檢定', '卡方（適合度檢定）'],
-  propTest2: ['無母數檢定', '二項式'],
-  anovaNP: ['無母數檢定', 'K 個獨立樣本（Kruskal-Wallis）'],
-  anovaRMNP: ['無母數檢定', 'K 個相關樣本（Friedman）'],
-  contTablesPaired: ['無母數檢定', '2 個相關樣本（McNemar）'],
+  frequencies: ['Descriptive Statistics', 'Frequency Table'],
+  descriptives: ['Descriptive Statistics', 'Summary Descriptives'],
+  contTables: ['Descriptive Statistics', 'Crosstabs (Chi-Square Test of Independence)'],
+  ttestOneS: ['Compare Means', 'One-Sample T Test'],
+  ttestIS: ['Compare Means', 'Independent-Samples T Test'],
+  ttestPS: ['Compare Means', 'Paired-Samples T Test'],
+  anovaOneW: ['Compare Means', 'One-Way ANOVA'],
+  anova: ['General Linear Model', 'Univariate'],
+  mancova: ['General Linear Model', 'Multivariate'],
+  anovaRM: ['General Linear Model', 'Repeated Measures'],
+  corrMatrix: ['Correlate', 'Bivariate'],
+  corrPart: ['Correlate', 'Partial Correlations'],
+  linReg: ['Regression', 'Linear'],
+  stepReg: ['Regression', 'Linear (Stepwise Selection)'],
+  mixed: ['Mixed Models', 'Linear'],
+  discrim: ['Classify', 'Discriminant'],
+  survKM: ['Survival', 'Kaplan-Meier'],
+  survCox: ['Survival', 'Cox Regression'],
+  logRegBin: ['Regression', 'Binary Logistic'],
+  logRegMulti: ['Regression', 'Multinomial Logistic'],
+  logRegOrd: ['Regression', 'Ordinal Regression'],
+  logLinear: ['Loglinear', 'General'],
+  clusterKM: ['Classify', 'K-Means Cluster'],
+  clusterH: ['Classify', 'Hierarchical Cluster Analysis'],
+  efa: ['Dimension Reduction', 'Factor (Exploratory Factor Analysis)'],
+  pca: ['Dimension Reduction', 'Factor (Principal Components Analysis)'],
+  reliability: ['Scale', 'Reliability Analysis'],
+  cfa: ['Scale', 'Confirmatory Factor Analysis'],
+  propTestN: ['Nonparametric Tests', 'Chi-Square (Goodness of Fit)'],
+  propTest2: ['Nonparametric Tests', 'Binomial'],
+  anovaNP: ['Nonparametric Tests', 'K Independent Samples (Kruskal-Wallis)'],
+  anovaRMNP: ['Nonparametric Tests', 'K Related Samples (Friedman)'],
+  contTablesPaired: ['Nonparametric Tests', '2 Related Samples (McNemar)'],
 };
 for (const def of ANALYSES) {
   const m = SPSS_MENU[def.id];
   if (m) [def.menu, def.menuLabel] = m;
-  else if (def.fn === null) def.menu = '統計圖';
+  else if (def.fn === null) def.menu = 'Graphs';
 }
 
 /** 「分析」選單下的分組順序 */
-export const ANALYZE_GROUPS = ['敘述統計', '比較平均數法', '一般線性模型', '混合模型', '相關', '迴歸', '對數線性', '分類', '維度縮減', '尺度', '無母數檢定', '存活分析'];
-export const CHART_MENU = '統計圖';
+export const ANALYZE_GROUPS = ['Descriptive Statistics', 'Compare Means', 'General Linear Model', 'Mixed Models', 'Correlate', 'Regression', 'Loglinear', 'Classify', 'Dimension Reduction', 'Scale', 'Nonparametric Tests', 'Survival'];
+export const CHART_MENU = 'Graphs';
 
 export function defaultOptions(def: AnalysisDef): AnalysisOptions {
   const slots: AnalysisOptions['slots'] = {};
   for (const s of def.slots) slots[s.name] = [];
   const opts: AnalysisOptions['opts'] = {};
-  for (const od of def.options) opts[od.name] = od.default as never;
+  // 文字選項的預設值（例如因素名稱）依目前的介面語言
+  for (const od of def.options) opts[od.name] = (od.type === 'text' && od.default ? tx(od.default) : od.default) as never;
   return { slots, opts };
 }
 

@@ -2,81 +2,82 @@
 import type { ChartSpec } from '../../engine/types';
 import type { AnalysisDef } from '../types';
 import { ALL, FAC, NUM, b, chartText, need, vars } from './common';
+import { tx } from '../../i18n';
 
 export const CHARTS: AnalysisDef[] = [
   // -------------------------------------------------------------------- 圖表
   {
     id: 'chartBuilder',
-    menu: '圖表',
-    title: '圖表建立器',
+    menu: 'Plots',
+    title: 'Chart Builder',
     titleEn: 'Chart Builder',
     fn: null,
     phase: 2,
     slots: [
-      { name: 'x', label: 'X 軸變數', multiple: false, accepts: ALL, role: 'auto', optional: true, hint: '長條圖、折線圖、圓餅圖放類別變數；散佈圖與直方圖放連續變數；盒鬚圖放分組變數（可不放）。' },
-      { name: 'y', label: 'Y 軸變數', multiple: false, ...NUM, optional: true, hint: '長條圖與折線圖：要計算平均數等統計量的變數（顯示次數時不用放）。' },
-      { name: 'group', label: '分組（圖例）', multiple: false, ...FAC, optional: true },
-      { name: 'panel', label: '面板（分成多個小圖）', multiple: false, ...FAC, optional: true },
+      { name: 'x', label: 'X-axis variable', multiple: false, accepts: ALL, role: 'auto', optional: true, hint: 'Bar, line and pie charts take a categorical variable; scatterplots and histograms take a continuous variable; boxplots take a grouping variable (optional).' },
+      { name: 'y', label: 'Y-axis variable', multiple: false, ...NUM, optional: true, hint: 'Bar and line charts: the variable to summarize with a statistic such as the mean (not needed when showing frequencies).' },
+      { name: 'group', label: 'Grouping (legend)', multiple: false, ...FAC, optional: true },
+      { name: 'panel', label: 'Panels (split into small multiples)', multiple: false, ...FAC, optional: true },
     ],
     options: [
       {
         name: 'type',
         type: 'choice',
-        label: '圖表類型',
+        label: 'Chart type',
         default: 'barx',
         choices: [
-          { value: 'barx', label: '長條圖' },
-          { value: 'line', label: '折線圖' },
-          { value: 'area', label: '面積圖' },
-          { value: 'pie', label: '圓餅圖' },
-          { value: 'scatter', label: '散佈圖' },
-          { value: 'hist', label: '直方圖' },
-          { value: 'box', label: '盒鬚圖' },
+          { value: 'barx', label: 'Bar chart' },
+          { value: 'line', label: 'Line chart' },
+          { value: 'area', label: 'Area chart' },
+          { value: 'pie', label: 'Pie chart' },
+          { value: 'scatter', label: 'Scatterplot' },
+          { value: 'hist', label: 'Histogram' },
+          { value: 'box', label: 'Boxplot' },
         ],
-        group: '圖表類型',
+        group: 'Chart type',
       },
       {
         name: 'stat',
         type: 'choice',
-        label: '統計量（長條圖、折線圖、面積圖）',
+        label: 'Statistic (bar, line and area charts)',
         default: 'count',
         choices: [
-          { value: 'count', label: '次數' },
-          { value: 'percent', label: '百分比' },
-          { value: 'mean', label: 'Y 的平均數' },
-          { value: 'median', label: 'Y 的中位數' },
-          { value: 'sum', label: 'Y 的總和' },
+          { value: 'count', label: 'Frequency' },
+          { value: 'percent', label: 'Percent' },
+          { value: 'mean', label: 'Mean of Y' },
+          { value: 'median', label: 'Median of Y' },
+          { value: 'sum', label: 'Sum of Y' },
         ],
-        group: '選項',
+        group: 'Options',
       },
       {
         name: 'position',
         type: 'choice',
-        label: '有分組時長條的排列',
+        label: 'Bar arrangement when grouped',
         default: 'dodge',
         choices: [
-          { value: 'dodge', label: '並排（集群長條圖）' },
-          { value: 'stack', label: '堆疊' },
-          { value: 'fill', label: '堆疊成 100%' },
+          { value: 'dodge', label: 'Side by side (clustered bar chart)' },
+          { value: 'stack', label: 'Stacked' },
+          { value: 'fill', label: 'Stacked to 100%' },
         ],
-        group: '選項',
+        group: 'Options',
         enabledIf: 'type=barx',
       },
       {
         name: 'error',
         type: 'choice',
-        label: '平均數的誤差線',
+        label: 'Error bars for means',
         default: 'none',
         choices: [
-          { value: 'none', label: '不顯示' },
-          { value: 'ci', label: '95% 信賴區間' },
-          { value: 'se', label: '標準誤' },
+          { value: 'none', label: 'Hidden' },
+          { value: 'ci', label: '95% confidence interval' },
+          { value: 'se', label: 'Standard error' },
         ],
-        group: '選項',
+        group: 'Options',
         enabledIf: 'stat=mean',
       },
-      b('regline', '散佈圖加上迴歸線', false, '選項', 'type=scatter'),
-      b('density', '直方圖疊加密度曲線', false, '選項', 'type=hist'),
+      b('regline', 'Add regression line to scatterplot', false, 'Options', 'type=scatter'),
+      b('density', 'Overlay density curve on histogram', false, 'Options', 'type=hist'),
     ],
     build(o) {
       const type = String(o.opts.type ?? 'barx') as ChartSpec['kind'];
@@ -85,85 +86,85 @@ export const CHARTS: AnalysisDef[] = [
       const needsY = stat !== 'count' && stat !== 'percent';
       const base = { ...chartText(o), panel };
       if (type === 'barx' || type === 'line' || type === 'area') {
-        const bad = need(!!x, '請指定「X 軸變數」（類別變數）') ?? need(!needsY || !!y, '請指定「Y 軸變數」，或把統計量改為次數或百分比');
+        const bad = need(!!x, tx('Specify the “X-axis variable” (categorical variable)')) ?? need(!needsY || !!y, tx('Specify the “Y-axis variable”, or change the statistic to frequency or percent'));
         return bad ?? { kind: 'chart', spec: { ...base, kind: type, x, y: needsY ? y : undefined, group, stat, position: o.opts.position as ChartSpec['position'], error: o.opts.error as ChartSpec['error'] } };
       }
-      if (type === 'pie') return need(!!x, '請指定「X 軸變數」（類別變數）') ?? { kind: 'chart', spec: { ...base, kind: 'pie', x } };
+      if (type === 'pie') return need(!!x, tx('Specify the “X-axis variable” (categorical variable)')) ?? { kind: 'chart', spec: { ...base, kind: 'pie', x } };
       if (type === 'scatter') {
-        return need(!!x && !!y, '散佈圖需要「X 軸變數」與「Y 軸變數」') ?? { kind: 'chart', spec: { ...base, kind: 'scatter', x, y, group, regline: o.opts.regline === true } };
+        return need(!!x && !!y, tx('A scatterplot requires an “X-axis variable” and a “Y-axis variable”')) ?? { kind: 'chart', spec: { ...base, kind: 'scatter', x, y, group, regline: o.opts.regline === true } };
       }
-      if (type === 'hist') return need(!!x, '請指定「X 軸變數」（連續變數）') ?? { kind: 'chart', spec: { ...base, kind: 'hist', x, group, density: o.opts.density === true } };
-      return need(!!y, '盒鬚圖需要「Y 軸變數」') ?? { kind: 'chart', spec: { ...base, kind: 'box', y, group: x } };
+      if (type === 'hist') return need(!!x, tx('Specify the “X-axis variable” (continuous variable)')) ?? { kind: 'chart', spec: { ...base, kind: 'hist', x, group, density: o.opts.density === true } };
+      return need(!!y, tx('A boxplot requires a “Y-axis variable”')) ?? { kind: 'chart', spec: { ...base, kind: 'box', y, group: x } };
     },
-    explain: '在圖庫選圖表類型，再把左側的變數拖曳到畫布上的 X 軸、Y 軸、分組與面板（也可以先選取變數再按放置區的 ➜）。分組預設以不同的灰階、線型或符號區分，印成黑白仍可辨識；要彩色、調整字級或座標軸刻度，請到下方的「外觀」。面板會依類別分成多個小圖。',
+    explain: 'Choose a chart type in the gallery, then drag variables from the left onto the X axis, Y axis, Grouping and Panels areas of the canvas (or select a variable first and click the ➜ of a drop zone). By default groups are distinguished by different shades of gray, line types or symbols, so they remain readable when printed in black and white; for color, font size or axis scale settings, go to “Appearance” below. Panels split the chart into small multiples by category.',
   },
   {
     id: 'chartHist',
-    menu: '圖表',
-    title: '直方圖',
+    menu: 'Plots',
+    title: 'Histogram',
     titleEn: 'Histogram',
     fn: null,
     phase: 1,
     slots: [
-      { name: 'x', label: '變數', multiple: false, ...NUM },
-      { name: 'group', label: '分組變數（上下排列比較）', multiple: false, ...FAC, optional: true },
+      { name: 'x', label: 'Variables', multiple: false, ...NUM },
+      { name: 'group', label: 'Grouping variable (stacked vertically for comparison)', multiple: false, ...FAC, optional: true },
     ],
-    options: [b('density', '疊加密度曲線', false, '選項'), b('normal', '疊加常態曲線', false, '選項', 'density')],
+    options: [b('density', 'Overlay density curve', false, 'Options'), b('normal', 'Overlay normal curve', false, 'Options', 'density')],
   },
   {
     id: 'chartBar',
-    menu: '圖表',
-    title: '長條圖',
+    menu: 'Plots',
+    title: 'Bar chart',
     titleEn: 'Bar Chart',
     fn: null,
     phase: 1,
     slots: [
-      { name: 'x', label: '類別變數', multiple: false, ...FAC },
-      { name: 'group', label: '集群（分組）變數', multiple: false, ...FAC, optional: true, hint: '放入後成為集群長條圖或堆疊長條圖。' },
-      { name: 'y', label: '摘要變數', multiple: false, ...NUM, optional: true, hint: '長條高度代表這個變數的平均數、中位數或總和；不放則代表次數。' },
+      { name: 'x', label: 'Category variable', multiple: false, ...FAC },
+      { name: 'group', label: 'Cluster (grouping) variable', multiple: false, ...FAC, optional: true, hint: 'Adding one produces a clustered or stacked bar chart.' },
+      { name: 'y', label: 'Summary variable', multiple: false, ...NUM, optional: true, hint: 'Bar height represents the mean, median or sum of this variable; if left empty, it represents the frequency.' },
     ],
     options: [
-      b('percent', '以百分比顯示', false, '選項'),
+      b('percent', 'Show as percent', false, 'Options'),
       {
         name: 'stat',
         type: 'choice',
-        label: '摘要變數的統計量',
+        label: 'Statistic for the summary variable',
         default: 'mean',
         choices: [
-          { value: 'mean', label: '平均數' },
-          { value: 'median', label: '中位數' },
-          { value: 'sum', label: '總和' },
+          { value: 'mean', label: 'Mean value' },
+          { value: 'median', label: 'Median value' },
+          { value: 'sum', label: 'Sum of values' },
         ],
-        group: '選項',
+        group: 'Options',
       },
       {
         name: 'position',
         type: 'choice',
-        label: '有集群變數時的排列',
+        label: 'Arrangement with a cluster variable',
         default: 'dodge',
         choices: [
-          { value: 'dodge', label: '並排（集群長條圖）' },
-          { value: 'stack', label: '堆疊' },
-          { value: 'fill', label: '堆疊成 100%' },
+          { value: 'dodge', label: 'Side by side (clustered bar chart)' },
+          { value: 'stack', label: 'Stacked' },
+          { value: 'fill', label: 'Stacked to 100%' },
         ],
-        group: '選項',
+        group: 'Options',
       },
       {
         name: 'error',
         type: 'choice',
-        label: '平均數的誤差線',
+        label: 'Error bars for means',
         default: 'none',
         choices: [
-          { value: 'none', label: '不顯示' },
-          { value: 'ci', label: '95% 信賴區間' },
-          { value: 'se', label: '標準誤' },
+          { value: 'none', label: 'Hidden' },
+          { value: 'ci', label: '95% confidence interval' },
+          { value: 'se', label: 'Standard error' },
         ],
-        group: '選項',
+        group: 'Options',
       },
     ],
     build(o) {
       const x = vars(o, 'x')[0], y = vars(o, 'y')[0], group = vars(o, 'group')[0];
-      if (!x) return { kind: 'incomplete', message: '請指定「類別變數」' };
+      if (!x) return { kind: 'incomplete', message: tx('Specify the “Category variable”') };
       // 沒有集群或摘要變數時維持原本的簡單長條圖
       if (!y && !group) return { kind: 'chart', spec: { ...chartText(o), kind: 'bar', x, percent: o.opts.percent === true } };
       const stat = (y ? String(o.opts.stat ?? 'mean') : o.opts.percent === true ? 'percent' : 'count') as ChartSpec['stat'];
@@ -172,141 +173,174 @@ export const CHARTS: AnalysisDef[] = [
   },
   {
     id: 'chartLine',
-    menu: '圖表',
-    title: '折線圖',
+    menu: 'Plots',
+    title: 'Line chart',
     titleEn: 'Line Chart',
     fn: null,
     phase: 2,
     slots: [
-      { name: 'x', label: '類別軸變數', multiple: false, ...FAC },
-      { name: 'y', label: '摘要變數', multiple: false, ...NUM, optional: true, hint: '不放則畫出各類別的次數。' },
-      { name: 'group', label: '分組變數（多條線）', multiple: false, ...FAC, optional: true },
+      { name: 'x', label: 'Category axis variable', multiple: false, ...FAC },
+      { name: 'y', label: 'Summary variable', multiple: false, ...NUM, optional: true, hint: 'If left empty, the frequency of each category is plotted.' },
+      { name: 'group', label: 'Grouping variable (multiple lines)', multiple: false, ...FAC, optional: true },
     ],
     options: [
       {
         name: 'stat',
         type: 'choice',
-        label: '摘要變數的統計量',
+        label: 'Statistic for the summary variable',
         default: 'mean',
         choices: [
-          { value: 'mean', label: '平均數' },
-          { value: 'median', label: '中位數' },
-          { value: 'sum', label: '總和' },
+          { value: 'mean', label: 'Mean value' },
+          { value: 'median', label: 'Median value' },
+          { value: 'sum', label: 'Sum of values' },
         ],
-        group: '選項',
+        group: 'Options',
       },
-      b('percent', '沒有摘要變數時以百分比顯示', false, '選項'),
+      b('percent', 'Show as percent when there is no summary variable', false, 'Options'),
       {
         name: 'error',
         type: 'choice',
-        label: '平均數的誤差線',
+        label: 'Error bars for means',
         default: 'none',
         choices: [
-          { value: 'none', label: '不顯示' },
-          { value: 'ci', label: '95% 信賴區間' },
-          { value: 'se', label: '標準誤' },
+          { value: 'none', label: 'Hidden' },
+          { value: 'ci', label: '95% confidence interval' },
+          { value: 'se', label: 'Standard error' },
         ],
-        group: '選項',
+        group: 'Options',
       },
     ],
     build(o) {
       const x = vars(o, 'x')[0], y = vars(o, 'y')[0], group = vars(o, 'group')[0];
-      if (!x) return { kind: 'incomplete', message: '請指定「類別軸變數」' };
+      if (!x) return { kind: 'incomplete', message: tx('Specify the “Category axis variable”') };
       const stat = (y ? String(o.opts.stat ?? 'mean') : o.opts.percent === true ? 'percent' : 'count') as ChartSpec['stat'];
       return { kind: 'chart', spec: { ...chartText(o), kind: 'line', x, y, group, stat, error: (o.opts.error as ChartSpec['error']) ?? 'none' } };
     },
   },
   {
     id: 'chartPie',
-    menu: '圖表',
-    title: '圓餅圖',
+    menu: 'Plots',
+    title: 'Pie chart',
     titleEn: 'Pie Chart',
     fn: null,
     phase: 2,
-    slots: [{ name: 'x', label: '類別變數', multiple: false, ...FAC }],
+    slots: [{ name: 'x', label: 'Category variable', multiple: false, ...FAC }],
     options: [],
     build(o) {
       const x = vars(o, 'x')[0];
-      return x ? { kind: 'chart', spec: { ...chartText(o), kind: 'pie', x } } : { kind: 'incomplete', message: '請指定「類別變數」' };
+      return x ? { kind: 'chart', spec: { ...chartText(o), kind: 'pie', x } } : { kind: 'incomplete', message: tx('Specify the “Category variable”') };
     },
   },
   {
     id: 'chartBox',
-    menu: '圖表',
-    title: '盒鬚圖',
+    menu: 'Plots',
+    title: 'Boxplot',
     titleEn: 'Box Plot',
     fn: null,
     phase: 1,
     slots: [
-      { name: 'y', label: '變數', multiple: false, ...NUM },
-      { name: 'group', label: '分組變數', multiple: false, ...FAC, optional: true },
+      { name: 'y', label: 'Variables', multiple: false, ...NUM },
+      { name: 'group', label: 'Grouping variable', multiple: false, ...FAC, optional: true },
     ],
     options: [],
   },
   {
     id: 'chartScatter',
-    menu: '圖表',
-    title: '散佈圖',
+    menu: 'Plots',
+    title: 'Scatterplot',
     titleEn: 'Scatter Plot',
     fn: null,
     phase: 1,
     slots: [
-      { name: 'x', label: 'X 軸變數', multiple: false, ...NUM },
-      { name: 'y', label: 'Y 軸變數', multiple: false, ...NUM },
-      { name: 'group', label: '分組變數（不同符號）', multiple: false, ...FAC, optional: true },
+      { name: 'x', label: 'X-axis variable', multiple: false, ...NUM },
+      { name: 'y', label: 'Y-axis variable', multiple: false, ...NUM },
+      { name: 'group', label: 'Grouping variable (different symbols)', multiple: false, ...FAC, optional: true },
     ],
-    options: [b('regline', '加上迴歸線（有分組時每組各一條）', false, '選項')],
+    options: [b('regline', 'Add regression line (one per group when grouped)', false, 'Options')],
   },
   {
     id: 'chartScatMat',
-    menu: '圖表',
-    title: '散佈圖矩陣',
+    menu: 'Plots',
+    title: 'Scatterplot matrix',
     titleEn: 'Scatterplot Matrix',
     fn: null,
     phase: 2,
-    slots: [{ name: 'vars', label: '變數', multiple: true, ...NUM, min: 2 }],
+    slots: [{ name: 'vars', label: 'Variables', multiple: true, ...NUM, min: 2 }],
     options: [],
     build(o) {
       const vs = vars(o, 'vars');
-      if (vs.length < 2) return { kind: 'incomplete', message: '「變數」至少需要 2 個變數' };
-      if (vs.length > 8) return { kind: 'incomplete', message: '散佈圖矩陣最多放 8 個變數' };
+      if (vs.length < 2) return { kind: 'incomplete', message: tx('“Variables” requires at least 2 variables') };
+      if (vs.length > 8) return { kind: 'incomplete', message: tx('A scatterplot matrix accepts at most 8 variables') };
       return { kind: 'chart', spec: { kind: 'scatmat', vars: vs, title: chartText(o).title } };
     },
   },
   {
+    id: 'chartScatter3D',
+    menu: 'Plots',
+    title: '3-D Scatterplot',
+    titleEn: '3-D Scatter Plot',
+    fn: null,
+    phase: 2,
+    slots: [
+      { name: 'x', label: 'X-axis variable', multiple: false, ...NUM },
+      { name: 'y', label: 'Y-axis variable (depth)', multiple: false, ...NUM },
+      { name: 'z', label: 'Z-axis variable (vertical)', multiple: false, ...NUM },
+      { name: 'group', label: 'Grouping variable (different colors)', multiple: false, ...FAC, optional: true },
+    ],
+    options: [
+      b('plane', 'Regression plane (Z predicted from X and Y)', false, 'Options'),
+      b('drop', 'Drop lines from each point to the floor', false, 'Options'),
+      { name: 'size', type: 'number', label: 'Point size (%)', default: 100, min: 30, max: 300, step: 10, group: 'Options' },
+    ],
+    build(o) {
+      const [x, y, z] = [vars(o, 'x')[0], vars(o, 'y')[0], vars(o, 'z')[0]];
+      const bad = need(!!x && !!y && !!z, tx('A 3-D scatterplot needs the X-axis, Y-axis and Z-axis variables'));
+      if (bad) return bad;
+      if (new Set([x, y, z]).size < 3) return { kind: 'incomplete', message: tx('The X-axis, Y-axis and Z-axis variables must be three different variables') };
+      const size = Number(o.opts.size);
+      const zlab = String(o.opts.zlab ?? '').trim();
+      return {
+        kind: 'chart',
+        spec: { ...chartText(o), kind: 'scatter3d', x, y, z, group: vars(o, 'group')[0], zlab: zlab || undefined, plane: o.opts.plane === true, drop: o.opts.drop === true, size: Number.isFinite(size) && size > 0 ? size / 100 : 1 },
+      };
+    },
+    explain:
+      'Each point is one case, placed by its values on three variables. Drag the chart to rotate it: a cloud of points that looks shapeless from one angle may show a clear pattern from another. The regression plane shows the Z value predicted from X and Y; points far above or below the plane are poorly predicted.',
+  },
+  {
     id: 'chartMeans',
-    menu: '圖表',
-    title: '平均數圖',
+    menu: 'Plots',
+    title: 'Means plot',
     titleEn: 'Means Plot',
     fn: null,
     phase: 1,
     slots: [
-      { name: 'y', label: '依變數', multiple: false, ...NUM },
-      { name: 'group', label: '分組變數', multiple: false, ...FAC },
+      { name: 'y', label: 'Dependent variable', multiple: false, ...NUM },
+      { name: 'group', label: 'Grouping variable', multiple: false, ...FAC },
     ],
     options: [
       {
         name: 'error',
         type: 'choice',
-        label: '誤差線',
+        label: 'Error bars',
         default: 'ci',
         choices: [
-          { value: 'ci', label: '95% 信賴區間' },
-          { value: 'se', label: '標準誤' },
-          { value: 'none', label: '不顯示' },
+          { value: 'ci', label: '95% confidence interval' },
+          { value: 'se', label: 'Standard error' },
+          { value: 'none', label: 'Hidden' },
         ],
-        group: '選項',
+        group: 'Options',
       },
     ],
   },
   {
     id: 'chartQQ',
-    menu: '圖表',
-    title: 'Q-Q 圖',
+    menu: 'Plots',
+    title: 'Q-Q plot',
     titleEn: 'Q-Q Plot',
     fn: null,
     phase: 2,
-    slots: [{ name: 'x', label: '變數', multiple: false, ...NUM }],
+    slots: [{ name: 'x', label: 'Variables', multiple: false, ...NUM }],
     options: [],
   },
 ];

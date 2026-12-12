@@ -84,6 +84,7 @@ describe('SPSS 語法：分析指令', () => {
   });
   it('GRAPH 與 NPAR TESTS', () => {
     expect(an(one('GRAPH /HISTOGRAM(NORMAL)=期末考.').actions[0])).toMatchObject({ defId: 'chartHist', opts: { density: true, normal: true } });
+    expect(an(one('GRAPH /SCATTERPLOT(XYZ)=期中考 WITH 讀書時數 WITH 期末考 BY 性別.').actions[0])).toMatchObject({ defId: 'chartScatter3D', slots: { x: ['期中考'], y: ['讀書時數'], z: ['期末考'], group: ['性別'] } });
     expect(an(one('GRAPH /SCATTERPLOT(BIVAR)=期中考 WITH 期末考 BY 性別.').actions[0])).toMatchObject({ defId: 'chartScatter', slots: { x: ['期中考'], y: ['期末考'], group: ['性別'] } });
     expect(an(one('GRAPH /BAR(GROUPED)=MEAN(期末考) BY 地區 BY 性別.').actions[0])).toMatchObject({ defId: 'chartBar', slots: { x: ['地區'], y: ['期末考'], group: ['性別'] }, opts: { stat: 'mean' } });
     expect(an(one('GRAPH /PIE=COUNT BY 地區.').actions[0]).defId).toBe('chartPie');
@@ -253,6 +254,7 @@ describe('統計引擎重試', () => {
       return { r: 'R', jmv: '1', jmvcore: '1', ggplot2: '1' } as EngineInfo;
     },
     sync: async () => undefined,
+    setLang: async () => undefined,
     run: async () => ({ ok: true, n: 1, items: [], warnings: [] }),
     chart: async () => ({ ok: true, n: 1, items: [], warnings: [] }),
     readSav: async () => ({ n: 0, vars: [] }),

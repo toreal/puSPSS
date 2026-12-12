@@ -11,6 +11,65 @@
 .pu$row_note <- NULL   # 最近一次 pu_rows() 產生的提示代碼
 .pu$cur_rows <- NULL   # 最近一次 pu_frame() 使用的原始列號
 
+# 介面語系：R 端自行產生的文字（圖表座標軸、儲存的變數標籤）以英文為鍵。
+# 預設用下面的中文對照；前端切換語言時以 pu_set_tx() 換成該語言的字典（英文為空字典，直接用鍵）。
+.pu$tx_zh <- c(
+  "Count" = "次數",
+  "Percent (%)" = "百分比 (%)",
+  "Mean" = "平均數",
+  "Median" = "中位數",
+  "Sum" = "總和",
+  "Proportion" = "比例",
+  "Density" = "密度",
+  " (mean ± SE)" = "（平均數 ± 標準誤）",
+  " (mean)" = "（平均數）",
+  " (mean and 95% CI)" = "（平均數與 95% 信賴區間）",
+  "Theoretical quantiles" = "理論分位數",
+  "Cluster centers (z scores)" = "集群中心（Z 分數）",
+  "Cluster centers" = "集群中心",
+  "Cluster" = "集群",
+  "K-means cluster membership (%d clusters)" = "K 平均數集群成員（%d 群）",
+  "Squared Euclidean distance" = "歐氏距離平方",
+  "Euclidean distance" = "歐氏距離",
+  "City-block distance" = "城市街區距離",
+  "Chebychev distance" = "Chebychev 距離",
+  "Minkowski distance" = "Minkowski 距離",
+  "1 − Pearson correlation" = "1 − Pearson 相關",
+  "1 − cosine" = "1 − 餘弦",
+  "Fusion distance (Ward)" = "合併距離（Ward）",
+  "Fusion distance (%s)" = "合併距離（%s）",
+  "Hierarchical cluster membership (%d clusters)" = "階層集群成員（%d 群）",
+  "PredictedGroup" = "預測組別",
+  "Predicted group from discriminant analysis (%s)" = "區別分析的預測組別（%s）",
+  "DiscScore1" = "區別分數1",
+  "Scores on discriminant function 1" = "區別函數 1 的分數",
+  "Function 1" = "函數 1",
+  "Function 2" = "函數 2",
+  "Cumulative survival probability" = "累積存活機率",
+  "Std. deviation" = "標準差",
+  "Minimum" = "最小值",
+  "Maximum" = "最大值",
+  "Valid N" = "有效個數",
+  "Missing N" = "遺漏個數",
+  "First value" = "第一個值",
+  "Last value" = "最後一個值",
+  "%2$s of %1$s" = "%s 的%s",
+  "Number of cases (weighted)" = "觀察值個數（加權）",
+  "Number of cases" = "觀察值個數",
+  "Original variable name" = "原本的變數名稱"
+)
+.pu$tx <- .pu$tx_zh
+pu_set_tx <- function(json) {
+  d <- if (is.null(json)) NULL else jsonlite::fromJSON(json, simplifyVector = FALSE)
+  .pu$tx <- if (is.null(d)) .pu$tx_zh else unlist(d)
+  invisible(NULL)
+}
+pu_tx <- function(s) {
+  if (is.null(.pu$tx)) return(s)
+  v <- .pu$tx[s]
+  if (is.na(v)) s else unname(v)
+}
+
 pu_json <- function(x) {
   as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null", digits = NA, force = TRUE))
 }

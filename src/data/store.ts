@@ -22,6 +22,7 @@ import {
 } from './model';
 import { mergeCases, mergeVariables } from './merge';
 import { evalFilter, evalTransform, recodeValue } from './transforms';
+import { dictFor, getLang, subscribeLang, tx } from '../i18n';
 
 export interface AnalysisBlock {
   kind: 'analysis';
@@ -105,7 +106,7 @@ export class Store {
   blocks: Block[] = [];
   settings: Settings = { ...DEFAULT_SETTINGS };
   activeBlock: string | null = null;
-  fileName = '未命名';
+  fileName = tx('Untitled');
   dirty = false;
   engineStatus: EngineStatus = { state: 'idle' };
   toast: { text: string; kind: 'info' | 'error' } | null = null;
@@ -119,6 +120,7 @@ export class Store {
   private listeners = new Set<() => void>();
   private sent = new Map<string, CellValue[]>();
   private sentMeta = '';
+  private sentLang: string | null = null;
   private sentMask: boolean[] | null | undefined = undefined;
   private sentCase = '';
   private rerunTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,7 +174,7 @@ export class Store {
       const network = e instanceof TypeError && /fetch|network|load failed/i.test(msg);
       this.engineStatus = {
         state: 'error',
-        error: (network ? '下載 R 執行環境時連線中斷（網路不通，或提供網頁的伺服器已停止）。請確認連線後按「重試」。' : msg).replace(/請確認網路連線後重新整理頁面；重新整理前請先儲存專案檔。/, '請確認網路連線後按「重試」。'),
+        error: (network ? tx('The connection was lost while downloading the R runtime (the network is down, or the server hosting the page has stopped). Check your connection and click “Retry”.') : msg).replace(tx('Check your network connection and reload the page; save the project file before reloading.'), tx('Check your network connection and click “Retry”.')),
       };
       this.emit();
     }
@@ -192,6 +194,7 @@ export class Store {
   private resetSent() {
     this.sent = new Map();
     this.sentMeta = '';
+    this.sentLang = null;
     this.sentMask = undefined;
     this.sentCase = '';
   }
@@ -211,6 +214,11 @@ export class Store {
 
   private async syncEngine() {
     if (!this.engine) return;
+    const lang = getLang();
+    if (lang !== this.sentLang) {
+      await this.engine.setLang(dictFor(lang));
+      this.sentLang = lang;
+    }
     const changed = this.ds.vars.filter((v) => this.sent.get(v.id) !== this.ds.cols[v.id]).map((v) => ({ id: v.id, values: this.ds.cols[v.id] }));
     const vars = this.engineMeta();
     const mask = this.filter.enabled ? this.filterMask : null;
@@ -337,7 +345,7 @@ export class Store {
   /** 分割檔案：之後每個分析都依這些變數的組別各做一次；傳入空陣列則解除 */
   setSplit(ids: string[], mode: SplitMode = 'separate'): string | null {
     const list = [...new Set(ids)].filter((id) => this.variable(id));
-    if (list.length > 3) return '分組變數最多 3 個';
+    if (list.length > 3) return tx('At most 3 grouping variables are allowed');
     this.commit({ split: list, splitMode: list.length ? mode : 'separate' });
     return null;
   }
@@ -346,8 +354,8 @@ export class Store {
   setWeight(id: string | null): string | null {
     if (id !== null) {
       const v = this.variable(id);
-      if (!v) return '找不到變數';
-      if (v.type !== 'numeric') return '加權變數必須是數值型變數';
+      if (!v) return tx('Variable not found');
+      if (v.type !== 'numeric') return tx('The weight variable must be numeric');
     }
     this.commit({ weight: id });
     return null;
@@ -386,7 +394,7 @@ export class Store {
     if (!changes.length) return false;
     const maxRow = Math.max(...changes.map((c) => c.row));
     if (maxRow >= MAX_ROWS) {
-      this.notify(`資料量上限為 ${MAX_ROWS.toLocaleString()} 列，超出的資料未加入。`, 'error');
+      this.notify(tx('The data are limited to {0} rows; the excess data were not added.', MAX_ROWS.toLocaleString()), 'error');
       changes = changes.filter((c) => c.row < MAX_ROWS);
       if (!changes.length) return false;
     }
@@ -417,12 +425,12 @@ export class Store {
     }
     if (!changed && nrow === this.ds.nrow) return false; // 沒有實際變更就不佔用復原步驟
     this.commit({ cols, nrow });
-    if (rejected) this.notify(`有 ${rejected} 個儲存格不是數值，已設為遺漏值。若要輸入文字，請先到變數檢視把類型改為「文字」。`, 'error');
+    if (rejected) this.notify(tx('{0} cell(s) were not numeric and were set to missing. To enter text, first change the type to “Text” in Variable View.', rejected), 'error');
     return true;
   }
 
   insertRow(at: number) {
-    if (this.ds.nrow >= MAX_ROWS) return this.notify(`資料量上限為 ${MAX_ROWS.toLocaleString()} 列。`, 'error');
+    if (this.ds.nrow >= MAX_ROWS) return this.notify(tx('The data are limited to {0} rows.', MAX_ROWS.toLocaleString()), 'error');
     const cols: Record<string, CellValue[]> = {};
     for (const v of this.ds.vars) {
       const c = this.ds.cols[v.id].slice();
@@ -442,13 +450,13 @@ export class Store {
 
   addVariable(init: Partial<Variable> = {}, values?: CellValue[], at?: number): Variable | null {
     if (this.ds.vars.length >= MAX_VARS) {
-      this.notify(`變數個數上限為 ${MAX_VARS} 個。`, 'error');
+      this.notify(tx('The number of variables is limited to {0}.', MAX_VARS), 'error');
       return null;
     }
     const names = this.ds.vars.map((v) => v.name);
     const v: Variable = {
       id: newId(),
-      name: uniqueName(init.name ?? `變數${this.ds.vars.length + 1}`, names),
+      name: uniqueName(init.name ?? tx('var{0}', this.ds.vars.length + 1), names),
       type: init.type ?? 'numeric',
       measure: init.measure ?? 'continuous',
       label: init.label ?? '',
@@ -480,7 +488,7 @@ export class Store {
   /** 修改變數屬性；回傳錯誤訊息或 null */
   updateVariable(id: string, patch: Partial<Omit<Variable, 'id'>>): string | null {
     const v = this.variable(id);
-    if (!v) return '找不到變數';
+    if (!v) return tx('Variable not found');
     let cols = this.ds.cols;
     if (patch.name !== undefined && patch.name !== v.name) {
       const err = validateName(patch.name, this.ds.vars.filter((x) => x.id !== id).map((x) => x.name));
@@ -495,10 +503,10 @@ export class Store {
       if (patch.type !== 'numeric' && patch.measure === undefined && v.measure === 'continuous') patch = { ...patch, measure: 'nominal' };
       if (patch.type === 'numeric') {
         const lost = old.filter((x, i) => x !== null && conv[i] === null).length;
-        if (lost) this.notify(`有 ${lost} 個值無法轉成數值，已設為遺漏值（可按復原還原）。`, 'error');
+        if (lost) this.notify(tx('{0} value(s) could not be converted to numbers and were set to missing (click Undo to revert).', lost), 'error');
       }
     }
-    if (patch.measure === 'continuous' && (patch.type ?? v.type) !== 'numeric') return '文字或日期變數不能設為連續尺度';
+    if (patch.measure === 'continuous' && (patch.type ?? v.type) !== 'numeric') return tx('Text or date variables cannot be set to the continuous measurement level');
     const vars = this.ds.vars.map((x) => (x.id === id ? { ...x, ...patch } : x));
     this.commit({ vars, cols });
     return null;
@@ -568,7 +576,7 @@ export class Store {
     const res = mergeCases(this.ds, other);
     if ('error' in res) return res.error;
     this.commit({ vars: res.ds.vars, cols: res.ds.cols, nrow: res.ds.nrow });
-    this.notify(`已新增 ${res.appended.toLocaleString()} 個觀察值${res.added.length ? `，並新增 ${res.added.length} 個變數（${res.added.slice(0, 5).join('、')}${res.added.length > 5 ? '…' : ''}）` : ''}。可按復原還原。`);
+    this.notify(tx('Added {0} case(s){1}. Click Undo to revert.', res.appended.toLocaleString(), res.added.length ? tx(', plus {0} new variable(s) ({1}{2})', res.added.length, res.added.slice(0, 5).join(tx(', ')), res.added.length > 5 ? '…' : '') : ''));
     return null;
   }
 
@@ -577,12 +585,12 @@ export class Store {
     const res = mergeVariables(this.ds, other, keys, keepUnmatched);
     if ('error' in res) return res.error;
     this.commit({ vars: res.ds.vars, cols: res.ds.cols, nrow: res.ds.nrow });
-    const parts = [`已新增 ${res.added.length} 個變數`];
-    if (keys.length) parts.push(`${res.matched.toLocaleString()} 個觀察值配對成功`);
-    if (res.unmatched) parts.push(`${res.unmatched.toLocaleString()} 個觀察值在另一個檔案找不到對應（新變數為遺漏值）`);
-    if (res.appended) parts.push(`另加入 ${res.appended.toLocaleString()} 個只出現在另一個檔案的觀察值`);
-    if (res.skipped.length) parts.push(`略過 ${res.skipped.length} 個名稱重複的變數（${res.skipped.slice(0, 5).join('、')}${res.skipped.length > 5 ? '…' : ''}）`);
-    this.notify(parts.join('；') + '。可按復原還原。');
+    const parts = [tx('Added {0} variable(s)', res.added.length)];
+    if (keys.length) parts.push(tx('{0} case(s) matched', res.matched.toLocaleString()));
+    if (res.unmatched) parts.push(tx('{0} case(s) had no match in the other file (new variables are missing)', res.unmatched.toLocaleString()));
+    if (res.appended) parts.push(tx('{0} case(s) appearing only in the other file were also added', res.appended.toLocaleString()));
+    if (res.skipped.length) parts.push(tx('skipped {0} variable(s) with duplicate names ({1}{2})', res.skipped.length, res.skipped.slice(0, 5).join(tx(', ')), res.skipped.length > 5 ? '…' : ''));
+    this.notify(parts.join(tx('; ')) + tx('. Click Undo to revert.'));
     return null;
   }
 
@@ -590,18 +598,18 @@ export class Store {
   saveResultVariable(blockId: string, index: number): string | null {
     const b = this.block(blockId);
     const sv = b && b.kind === 'analysis' && b.result?.ok ? b.result.saved?.[index] : undefined;
-    if (!sv) return '找不到可儲存的結果';
-    if (sv.values.length !== this.ds.nrow) return '資料在分析之後已變動，請等分析重新計算後再儲存';
+    if (!sv) return tx('No result to save was found');
+    if (sv.values.length !== this.ds.nrow) return tx('The data changed after the analysis; wait for the analysis to be recomputed before saving');
     const whole = sv.values.every((x) => x === null || Number.isInteger(x));
     const v = this.addVariable({ name: sv.name, label: sv.label, type: 'numeric', measure: whole ? 'nominal' : 'continuous', decimals: whole ? 0 : 3 }, sv.values);
-    if (!v) return '無法新增變數';
-    this.notify(`已新增變數「${v.name}」。這是當下的分析結果，之後資料或選項變動時不會自動更新。`);
+    if (!v) return tx('Cannot add the variable');
+    this.notify(tx('Added variable “{0}”. It holds the current analysis result and will not update automatically when the data or options change.', v.name));
     return null;
   }
 
   // ---- 聚合與重新架構（在 R 端計算） ------------------------------------
   private async runDataOp(op: DataOp): Promise<(SavData & { weighted?: boolean }) | string> {
-    if (!this.engine || this.engineStatus.state !== 'ready') return '這項功能需要統計引擎，請等引擎載入完成後再試一次';
+    if (!this.engine || this.engineStatus.state !== 'ready') return tx('This feature needs the statistics engine; try again once the engine has finished loading');
     try {
       await this.syncEngine();
       const res = await this.engine.dataOp(op);
@@ -631,20 +639,20 @@ export class Store {
     const seen: string[] = [...taken];
     for (const n of names) {
       const err = validateName(n, seen);
-      if (err) return `新變數「${n}」：${err}`;
+      if (err) return tx('New variable “{0}”: {1}', n, err);
       seen.push(n);
     }
-    if (op.mode === 'add' && this.ds.vars.length + names.length > MAX_VARS) return `變數個數上限為 ${MAX_VARS} 個`;
+    if (op.mode === 'add' && this.ds.vars.length + names.length > MAX_VARS) return tx('The number of variables is limited to {0}', MAX_VARS);
     const res = await this.runDataOp(op);
     if (typeof res === 'string') return res;
     const out = this.adopt(res);
     if (op.mode === 'replace') {
       this.commit({ vars: out.vars, cols: out.cols, nrow: out.nrow, filter: { expr: '', enabled: false } });
-      this.notify(`已聚合成 ${out.nrow.toLocaleString()} 列${res.weighted ? '（統計量已套用加權）' : ''}。可按復原回到原本的資料。`);
+      this.notify(tx('Aggregated into {0} row(s){1}. Click Undo to return to the original data.', out.nrow.toLocaleString(), res.weighted ? tx(' (statistics are weighted)') : ''));
     } else {
-      if (out.nrow !== this.ds.nrow) return '資料在計算期間已變動，請再試一次';
+      if (out.nrow !== this.ds.nrow) return tx('The data changed during the calculation; please try again');
       this.commit({ vars: [...this.ds.vars, ...out.vars], cols: { ...this.ds.cols, ...out.cols } });
-      this.notify(`已新增 ${out.vars.length} 個聚合變數。這是當下的計算結果，之後資料變動時不會自動更新。`);
+      this.notify(tx('Added {0} aggregated variable(s). They hold the current calculation result and will not update automatically when the data change.', out.vars.length));
     }
     return null;
   }
@@ -656,17 +664,17 @@ export class Store {
       const seen = [...op.keep];
       for (const n of [op.indexName, ...targets]) {
         const err = validateName(n, seen);
-        if (err) return `「${n}」：${err}`;
+        if (err) return tx('“{0}”: {1}', n, err);
         seen.push(n);
       }
     }
     const res = await this.runDataOp(op);
     if (typeof res === 'string') return res;
-    if (res.vars.length > MAX_VARS) return `轉換後共有 ${res.vars.length} 個變數，超過上限 ${MAX_VARS} 個`;
-    if (res.n > MAX_ROWS) return `轉換後共有 ${res.n.toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列`;
+    if (res.vars.length > MAX_VARS) return tx('The converted data would have {0} variables, more than the limit of {1}', res.vars.length, MAX_VARS);
+    if (res.n > MAX_ROWS) return tx('The converted data would have {0} rows, more than the limit of {1} rows', res.n.toLocaleString(), MAX_ROWS.toLocaleString());
     const out = this.adopt(res);
     this.commit({ vars: out.vars, cols: out.cols, nrow: out.nrow, filter: { expr: '', enabled: false } });
-    this.notify(`已重新架構為 ${out.nrow.toLocaleString()} 列、${out.vars.length} 個變數。可按復原回到原本的資料。`);
+    this.notify(tx('Restructured into {0} rows and {1} variables. Click Undo to return to the original data.', out.nrow.toLocaleString(), out.vars.length));
     return null;
   }
 
@@ -703,7 +711,7 @@ export class Store {
       },
       values,
     );
-    return v ? null : '無法新增變數';
+    return v ? null : tx('Cannot add the variable');
   }
 
   /** 逐列計算條件式：true／false，條件含遺漏值而無法判斷時為 null。算式有誤時丟出例外 */
@@ -747,9 +755,9 @@ export class Store {
       if (err) return err;
       const numeric = out.every((x) => x === null || typeof x === 'number');
       const whole = out.every((x) => x === null || (typeof x === 'number' && Number.isInteger(x)));
-      return this.addVariable({ name: name.trim(), type: numeric ? 'numeric' : 'text', measure: numeric ? 'continuous' : 'nominal', decimals: whole ? 0 : 2 }, out) ? null : '無法新增變數';
+      return this.addVariable({ name: name.trim(), type: numeric ? 'numeric' : 'text', measure: numeric ? 'continuous' : 'nominal', decimals: whole ? 0 : 2 }, out) ? null : tx('Cannot add the variable');
     }
-    if (old.type === 'numeric' && out.some((x) => typeof x === 'string')) return '數值變數不能存入文字，請改存成新變數';
+    if (old.type === 'numeric' && out.some((x) => typeof x === 'string')) return tx('Text cannot be stored in a numeric variable; save to a new variable instead');
     const vars = this.ds.vars.map((x) => (x.id === old.id ? { ...x, transform: undefined } : x));
     this.commit({ vars, cols: { ...this.ds.cols, [old.id]: out } });
     return null;
@@ -758,10 +766,10 @@ export class Store {
   /** 重新編碼並覆蓋原變數（一次性套用，可復原） */
   recodeInPlace(id: string, rules: RecodeRule[]): string | null {
     const v = this.variable(id);
-    if (!v) return '找不到變數';
-    if (v.transform) return '這個變數由規則計算而來，請改為編碼成新變數';
+    if (!v) return tx('Variable not found');
+    if (v.transform) return tx('This variable is computed from a rule; recode into a new variable instead');
     const out = this.ds.cols[id].map((x) => recodeValue(rules, x, v));
-    if (v.type === 'numeric' && out.some((x) => typeof x === 'string')) return '數值變數不能編碼成文字，請改為編碼成新變數';
+    if (v.type === 'numeric' && out.some((x) => typeof x === 'string')) return tx('A numeric variable cannot be recoded into text; recode into a new variable instead');
     this.commit({ cols: { ...this.ds.cols, [id]: out } });
     return null;
   }
@@ -828,12 +836,12 @@ export class Store {
 
   /** 結果專用設定的文字說明（顯示在結果卡片上） */
   describeScope(sc: BlockScope): string {
-    const name = (id: string) => this.variable(id)?.name ?? '（已刪除的變數）';
+    const name = (id: string) => this.variable(id)?.name ?? tx('(deleted variable)');
     const parts: string[] = [];
-    parts.push(sc.split.length ? `分割 ${sc.split.map(name).join('、')}${sc.splitMode === 'compare' ? '（比較群組）' : ''}` : '不分割');
-    parts.push(sc.weight ? `加權 ${name(sc.weight)}` : '不加權');
-    parts.push(sc.filter ? `篩選 ${sc.filter}` : '不篩選');
-    return parts.join('；');
+    parts.push(sc.split.length ? tx('Split by {0}{1}', sc.split.map(name).join(tx(', ')), sc.splitMode === 'compare' ? tx(' (compare groups)') : '') : tx('No split'));
+    parts.push(sc.weight ? tx('Weight by {0}', name(sc.weight)) : tx('No weight'));
+    parts.push(sc.filter ? tx('Filter {0}', sc.filter) : tx('No filter'));
+    return parts.join(tx('; '));
   }
 
   private engineScope(sc: BlockScope): CaseScope {
@@ -1003,6 +1011,21 @@ export class Store {
     this.rerunStale();
   }
 
+  /** 切換介面語言後：已存下來的錯誤訊息與「尚未指定變數」的提示改用新的語言 */
+  relocalize() {
+    this.blocks = this.blocks.map((b) => {
+      if (b.kind !== 'analysis') return b;
+      if (b.error) return { ...b, error: friendlyError(b.error.original) };
+      const def = ANALYSIS_BY_ID[b.defId];
+      if (b.status === 'incomplete' && b.message && def) {
+        const built = build(def, b.options);
+        if (built.kind === 'incomplete') return { ...b, message: built.message };
+      }
+      return b;
+    });
+    this.emit();
+  }
+
   markSaved(fileName?: string) {
     if (fileName) this.fileName = fileName;
     this.dirty = false;
@@ -1017,25 +1040,26 @@ function localizeGroupErrors(items: RItem[]) {
     else if (it.type === 'text' && it.name === 'pu_error') {
       const fe = friendlyError(it.content);
       it.name = 'pu_error_zh';
-      it.content = `這一組無法完成分析：${fe.message}。${fe.hint ?? ''}`;
+      it.content = tx('The analysis could not be completed for this group: {0}. {1}', fe.message, fe.hint ?? '');
     } else if (it.type === 'text' && it.name === 'pu_note') {
       // 分析中某一張表無法產生的說明（其餘結果照常列出）
       const fe = friendlyError(it.content);
       it.name = 'pu_error_zh';
-      it.content = `${fe.message}。${fe.hint ?? ''}`;
+      it.content = tx('{0}. {1}', fe.message, fe.hint ?? '');
     }
   }
 }
 
 function dataOpError(e: string): string {
-  if (/PU_WIDEDUP/.test(e)) return '同一個識別變數的組合裡，索引變數有重複的值，無法判斷要放到哪一欄。請確認識別變數與索引變數的組合不重複。';
-  if (/PU_WIDENAINDEX/.test(e)) return '索引變數有遺漏值，請先補上或篩選掉這些觀察值';
-  if (/PU_WIDEMANY/.test(e)) return '索引變數的相異值超過 100 個，會產生太多變數';
-  if (/PU_RESHAPEFEW/.test(e)) return '請選擇至少 2 個要堆疊的變數';
-  if (/PU_RESHAPEUNEQ/.test(e)) return '每一個目標變數要堆疊的變數個數必須相同';
-  if (/PU_TRANSBIG/.test(e)) return '轉置最多處理 1,000 個觀察值（每個觀察值會變成一個變數）';
+  if (/PU_WIDEDUP/.test(e)) return tx('The index variable has duplicate values within the same combination of identifier variables, so the target column cannot be determined. Make sure each combination of identifier and index variables is unique.');
+  if (/PU_WIDENAINDEX/.test(e)) return tx('The index variable has missing values; fill them in or filter out those cases first');
+  if (/PU_WIDEMANY/.test(e)) return tx('The index variable has more than 100 distinct values, which would create too many variables');
+  if (/PU_RESHAPEFEW/.test(e)) return tx('Select at least 2 variables to stack');
+  if (/PU_RESHAPEUNEQ/.test(e)) return tx('Every target variable must stack the same number of variables');
+  if (/PU_TRANSBIG/.test(e)) return tx('Transpose handles at most 1,000 cases (each case becomes a variable)');
   const fe = friendlyError(e);
-  return fe.message === '分析無法完成' ? `無法完成：${e}` : fe.message;
+  return fe.message === tx('The analysis could not be completed') ? tx('Could not complete: {0}', e) : fe.message;
 }
 
 export const store = new Store();
+subscribeLang(() => store.relocalize());

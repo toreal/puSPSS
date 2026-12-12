@@ -51,7 +51,31 @@ export interface RText {
   content: string;
 }
 
-export type RItem = RTable | RImage | RGroup | RText;
+/** 3D 散佈圖：R 只負責挑出有效的觀察值與計算迴歸平面，由前端以 three.js 繪製 */
+export interface RPlot3D {
+  type: 'plot3d';
+  name: string;
+  title: string;
+  x: number[];
+  y: number[];
+  z: number[];
+  /** 各點在原始資料中的列號（從 1 起算） */
+  rows: number[];
+  /** 分組：各點的組別索引（從 0 起算）與組別名稱；分組變數為遺漏值的點是 null */
+  g?: (number | null)[];
+  levels?: string[];
+  labels: { x: string; y: string; z: string; group?: string };
+  /** 迴歸平面 z = b0 + b1·x + b2·y */
+  plane?: { b0: number; b1: number; b2: number; r2: number } | null;
+  /** 從每個點畫垂直線到底面 */
+  drop: boolean;
+  /** 點的大小倍率 */
+  size: number;
+  width: number;
+  height: number;
+}
+
+export type RItem = RTable | RImage | RGroup | RText | RPlot3D;
 
 /** 分析產生、可存回資料集的變數（例如集群成員）；values 與資料列對齊，未納入分析的列為 null */
 export interface SavedVar {
@@ -87,9 +111,15 @@ export interface RunRequest {
 }
 
 export interface ChartSpec {
-  kind: 'hist' | 'bar' | 'box' | 'scatter' | 'means' | 'qq' | 'barx' | 'line' | 'area' | 'pie' | 'scatmat';
+  kind: 'hist' | 'bar' | 'box' | 'scatter' | 'means' | 'qq' | 'barx' | 'line' | 'area' | 'pie' | 'scatmat' | 'scatter3d';
   x?: string;
   y?: string;
+  /** 3D 散佈圖的 Z 軸（垂直軸）變數與選項 */
+  z?: string;
+  zlab?: string;
+  plane?: boolean;
+  drop?: boolean;
+  size?: number;
   group?: string;
   /** 依這個類別變數分成多個小圖 */
   panel?: string;
@@ -211,6 +241,8 @@ export interface ProgressEvent {
 export interface ComputeEngine {
   init(onProgress?: (p: ProgressEvent) => void): Promise<EngineInfo>;
   sync(payload: SyncPayload): Promise<void>;
+  /** R 端自行產生的文字（圖表座標軸等）改用這份字典；null 表示預設的中文 */
+  setLang(dict: Record<string, string> | null): Promise<void>;
   run(req: RunRequest): Promise<RunResult>;
   chart(spec: ChartSpec): Promise<RunResult>;
   readSav(bytes: Uint8Array): Promise<SavData>;

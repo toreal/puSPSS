@@ -209,7 +209,7 @@ describe('貼上語法', () => {
     anovaNP: { deps: ['期末考'], group: ['年級'] }, anovaRMNP: { measures: ['前測', '後測', '追蹤'] }, survKM: { time: ['讀書時數'], status: ['及格'], group: ['性別'], strata: [] },
     survCox: { time: ['讀書時數'], status: ['及格'], covs: ['期中考'], factors: ['性別'], strata: [], tvars: [] }, mixed: { dep: ['期末考'], cluster: ['地區'], covs: ['期中考'], factors: ['性別'], slopes: [], cluster2: [], repeated: [] },
     chartHist: { x: ['期末考'], group: [] }, chartBar: { x: ['地區'], y: ['期末考'], group: ['性別'] }, chartLine: { x: ['年級'], y: ['期末考'], group: [] }, chartPie: { x: ['地區'] },
-    chartScatter: { x: ['期中考'], y: ['期末考'], group: ['性別'] }, chartScatMat: { vars: ['期中考', '期末考', '前測'] }, chartMeans: { y: ['期末考'], group: ['年級'] },
+    chartScatter: { x: ['期中考'], y: ['期末考'], group: ['性別'] }, chartScatMat: { vars: ['期中考', '期末考', '前測'] }, chartScatter3D: { x: ['期中考'], y: ['讀書時數'], z: ['期末考'], group: ['性別'] }, chartMeans: { y: ['期末考'], group: ['年級'] },
   };
   it('每一種可貼上的分析都有測試用的變數', () => {
     expect(Object.keys(SLOTS).sort()).toEqual([...PASTEABLE].sort());

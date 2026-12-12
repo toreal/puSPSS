@@ -1,6 +1,7 @@
 // 分析定義共用的欄位型別、選項產生器與組裝函數。
 import type { ChartSpec, Role } from '../../engine/types';
 import type { AnalysisDef, AnalysisOptions, Built, OptionDef, SlotDef } from '../types';
+import { tx } from '../../i18n';
 
 export const NUM: Pick<SlotDef, 'accepts' | 'numericOnly' | 'role'> = {
   accepts: ['continuous', 'ordinal'],
@@ -22,7 +23,7 @@ export const b = (name: string, label: string, def: boolean, group: string, enab
 export const ciWidth = (group: string, name = 'ciWidth', enabledIf = 'ci'): OptionDef => ({
   name,
   type: 'number',
-  label: '信賴水準 (%)',
+  label: 'Confidence level (%)',
   default: 95,
   min: 50,
   max: 99.9,
@@ -49,7 +50,7 @@ export function defaultBuild(def: AnalysisDef, o: AnalysisOptions, extra: Record
     const vs = vars(o, s.name);
     const min = s.optional ? 0 : (s.min ?? 1);
     if (vs.length < min) {
-      return { kind: 'incomplete', message: min > 1 ? `「${s.label}」至少需要 ${min} 個變數` : `請指定「${s.label}」` };
+      return { kind: 'incomplete', message: min > 1 ? tx('“{0}” requires at least {1} variables', tx(s.label), min) : tx('Specify “{0}”', tx(s.label)) };
     }
     for (const v of vs) roles[v] = s.role;
     if (vs.length === 0) continue;
@@ -76,7 +77,7 @@ export function blocks(o: AnalysisOptions): { blocks: string[][]; covs: string[]
 export function buildLogistic(def: AnalysisDef, o: AnalysisOptions, fn: string): Built {
   const dep = vars(o, 'dep');
   const bl = blocks(o);
-  const bad = need(dep.length === 1, '請指定「依變數」') ?? need(bl.covs.length + bl.factors.length > 0, '請指定至少一個自變數');
+  const bad = need(dep.length === 1, tx('Specify the “Dependent variable”')) ?? need(bl.covs.length + bl.factors.length > 0, tx('Specify at least one independent variable'));
   if (bad) return bad;
   const roles: Record<string, Role> = { [dep[0]]: 'factor' };
   bl.covs.forEach((v) => (roles[v] = 'numeric'));
@@ -90,36 +91,36 @@ export function buildLogistic(def: AnalysisDef, o: AnalysisOptions, fn: string):
 }
 
 export const HYP_IS = [
-  { value: 'different', label: '組 1 ≠ 組 2（雙尾）' },
-  { value: 'oneGreater', label: '組 1 > 組 2' },
-  { value: 'twoGreater', label: '組 1 < 組 2' },
+  { value: 'different', label: 'Group 1 ≠ Group 2 (two-tailed)' },
+  { value: 'oneGreater', label: 'Group 1 > Group 2' },
+  { value: 'twoGreater', label: 'Group 1 < Group 2' },
 ];
 export const HYP_PS = [
-  { value: 'different', label: '測量 1 ≠ 測量 2（雙尾）' },
-  { value: 'oneGreater', label: '測量 1 > 測量 2' },
-  { value: 'twoGreater', label: '測量 1 < 測量 2' },
+  { value: 'different', label: 'Measure 1 ≠ Measure 2 (two-tailed)' },
+  { value: 'oneGreater', label: 'Measure 1 > Measure 2' },
+  { value: 'twoGreater', label: 'Measure 1 < Measure 2' },
 ];
 
 export const ROTATIONS = [
-  { value: 'none', label: '不轉軸' },
-  { value: 'varimax', label: '最大變異法 Varimax' },
-  { value: 'quartimax', label: '四次方最大值法 Quartimax' },
-  { value: 'promax', label: 'Promax 斜交' },
-  { value: 'oblimin', label: 'Oblimin 斜交' },
+  { value: 'none', label: 'No rotation' },
+  { value: 'varimax', label: 'Varimax' },
+  { value: 'quartimax', label: 'Quartimax' },
+  { value: 'promax', label: 'Promax (oblique)' },
+  { value: 'oblimin', label: 'Oblimin (oblique)' },
   { value: 'simplimax', label: 'Simplimax' },
 ];
 
 export const N_FACTOR = [
-  { value: 'parallel', label: '平行分析 (parallel analysis)' },
-  { value: 'eigen', label: '特徵值大於門檻' },
-  { value: 'fixed', label: '指定個數' },
+  { value: 'parallel', label: 'Parallel analysis' },
+  { value: 'eigen', label: 'Eigenvalues above threshold' },
+  { value: 'fixed', label: 'Fixed number' },
 ];
 
 export const blockSlots: SlotDef[] = [
-  { name: 'covs', label: '自變數（連續）— 區塊 1', multiple: true, ...NUM, optional: true },
-  { name: 'factors', label: '自變數（類別）— 區塊 1', multiple: true, ...FAC, optional: true },
-  { name: 'covs2', label: '自變數（連續）— 區塊 2', multiple: true, ...NUM, optional: true, hint: '階層迴歸：第二步加入的變數' },
-  { name: 'factors2', label: '自變數（類別）— 區塊 2', multiple: true, ...FAC, optional: true },
+  { name: 'covs', label: 'Independent variables (continuous) — Block 1', multiple: true, ...NUM, optional: true },
+  { name: 'factors', label: 'Independent variables (categorical) — Block 1', multiple: true, ...FAC, optional: true },
+  { name: 'covs2', label: 'Independent variables (continuous) — Block 2', multiple: true, ...NUM, optional: true, hint: 'Hierarchical regression: variables entered in the second step' },
+  { name: 'factors2', label: 'Independent variables (categorical) — Block 2', multiple: true, ...FAC, optional: true },
 ];
 
 /** 把 JS 的值寫成 R 語法 */

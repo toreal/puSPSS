@@ -1,4 +1,5 @@
 import type { CellValue } from '../engine/types';
+import { tx } from '../i18n';
 
 export type { CellValue };
 export type VarType = 'numeric' | 'text' | 'date';
@@ -123,7 +124,7 @@ export function inferColumn(raw: (string | number | null)[]): { type: VarType; m
 
 export function uniqueName(base: string, taken: Iterable<string>): string {
   const set = new Set(taken);
-  let name = base.trim() || '變數';
+  let name = base.trim() || tx('Variables');
   if (!set.has(name)) return name;
   for (let i = 2; ; i++) {
     name = `${base}_${i}`;
@@ -134,11 +135,11 @@ export function uniqueName(base: string, taken: Iterable<string>): string {
 /** 變數名稱：英數字與中文皆可，不可重複、不可空白 */
 export function validateName(name: string, others: string[]): string | null {
   const n = name.trim();
-  if (!n) return '變數名稱不可空白';
-  if (/[`"'\\,()\[\]{}]/.test(n)) return '變數名稱不可包含引號、括號、逗號或反斜線';
-  if (/^\d/.test(n)) return '變數名稱不可以數字開頭';
-  if (/\s/.test(n)) return '變數名稱不可包含空白';
-  if (others.includes(n)) return `變數名稱「${n}」已存在`;
+  if (!n) return tx('The variable name cannot be empty');
+  if (/[`"'\\,()\[\]{}]/.test(n)) return tx('The variable name cannot contain quotes, parentheses, commas or backslashes');
+  if (/^\d/.test(n)) return tx('The variable name cannot start with a digit');
+  if (/\s/.test(n)) return tx('The variable name cannot contain spaces');
+  if (others.includes(n)) return tx('The variable name “{0}” already exists', n);
   return null;
 }
 

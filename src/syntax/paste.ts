@@ -2,6 +2,7 @@
 import { vars } from '../analyses/defs';
 import type { AnalysisDef, AnalysisOptions } from '../analyses/types';
 import type { CellValue } from '../engine/types';
+import { tx } from '../i18n';
 
 export interface PasteContext {
   /** 變數的有效值（用來寫出 GROUPS=性別(1 2) 這類需要組別代碼的語法）；找不到變數時回傳空陣列 */
@@ -45,7 +46,7 @@ const GENERATORS: Record<string, Gen> = {
     const g = vars(o, 'group')[0], vs = vars(o, 'vars').join(' ');
     const d = distinct(ctx, g).slice(0, 2);
     const codes = d.length === 2 ? `(${d.map(lit).join(' ')})` : '(1 2)';
-    if (d.length !== 2) notes.push('請把 GROUPS 括號內的數字改成要比較的兩個組別代碼');
+    if (d.length !== 2) notes.push(tx('Change the numbers in the GROUPS parentheses to the codes of the two groups to compare'));
     const out: string[] = [];
     if (on(o.opts, 'students', true) || on(o.opts, 'welchs')) out.push(join([`T-TEST GROUPS=${g}${codes}`, `/VARIABLES=${vs}`, `/CRITERIA=CI(${p(num(o.opts, 'ciWidth', 95) / 100)})`]));
     if (on(o.opts, 'mann')) out.push(join([`NPAR TESTS /M-W=${vs} BY ${g}${codes}`]));
@@ -87,32 +88,32 @@ const GENERATORS: Record<string, Gen> = {
   contTablesPaired: (o) => join([`CROSSTABS /TABLES=${vars(o, 'rows')[0]} BY ${vars(o, 'cols')[0]}`, '/STATISTICS=MCNEMAR', [on(o.opts, 'pcRow') && 'ROW', on(o.opts, 'pcCol') && 'COLUMN'].some(Boolean) ? `/CELLS=COUNT${on(o.opts, 'pcRow') ? ' ROW' : ''}${on(o.opts, 'pcCol') ? ' COLUMN' : ''}` : null]),
   linReg: (o, _ctx, notes) => {
     const b1 = [...vars(o, 'covs'), ...vars(o, 'factors')], b2 = [...vars(o, 'covs2'), ...vars(o, 'factors2')];
-    if (vars(o, 'factors').length + vars(o, 'factors2').length) notes.push('SPSS 的 REGRESSION 不接受類別自變數：在 SPSS 執行前，請先把類別變數編成 0／1 的虛擬變數');
+    if (vars(o, 'factors').length + vars(o, 'factors2').length) notes.push(tx('REGRESSION in SPSS does not accept categorical predictors: before running in SPSS, recode categorical variables into 0/1 dummy variables'));
     const st = ['COEFF', 'OUTS', 'R', 'ANOVA', on(o.opts, 'collin') && 'COLLIN TOL', on(o.opts, 'ci') && `CI(${num(o.opts, 'ciWidth', 95)})`].filter(Boolean);
     return join(['REGRESSION', `/STATISTICS ${st.join(' ')}`, `/DEPENDENT ${vars(o, 'dep')[0]}`, `/METHOD=ENTER ${b1.join(' ')}`, b2.length ? `/METHOD=ENTER ${b2.join(' ')}` : null, on(o.opts, 'durbin') && '/RESIDUALS DURBIN']);
   },
   stepReg: (o, _ctx, notes) => {
     const forced = vars(o, 'forced'), cand = [...vars(o, 'covs').filter((v) => !forced.includes(v)), ...vars(o, 'factors')];
-    if (vars(o, 'factors').length) notes.push('SPSS 的 REGRESSION 不接受類別自變數：在 SPSS 執行前，請先把類別變數編成 0／1 的虛擬變數');
+    if (vars(o, 'factors').length) notes.push(tx('REGRESSION in SPSS does not accept categorical predictors: before running in SPSS, recode categorical variables into 0/1 dummy variables'));
     const st = ['COEFF', 'OUTS', 'R', 'ANOVA', 'CHANGE', on(o.opts, 'collin') && 'COLLIN TOL', on(o.opts, 'ci') && `CI(${num(o.opts, 'ciWidth', 95)})`].filter(Boolean);
     return join(['REGRESSION', `/STATISTICS ${st.join(' ')}`, `/CRITERIA=PIN(${p(num(o.opts, 'pin', 0.05))}) POUT(${p(num(o.opts, 'pout', 0.1))})`, `/DEPENDENT ${vars(o, 'dep')[0]}`, forced.length ? `/METHOD=ENTER ${forced.join(' ')}` : null, `/METHOD=${str(o.opts, 'method', 'stepwise').toUpperCase()} ${cand.join(' ')}`]);
   },
   logRegBin: (o, _ctx, notes) => {
     const f = [...vars(o, 'factors'), ...vars(o, 'factors2')];
     const b1 = [...vars(o, 'covs'), ...vars(o, 'factors')], b2 = [...vars(o, 'covs2'), ...vars(o, 'factors2')];
-    if (b2.length) notes.push('本系統讀回語法時只採用第一個 /METHOD 區塊');
+    if (b2.length) notes.push(tx('When this app reads the syntax back, only the first /METHOD block is used'));
     return join([`LOGISTIC REGRESSION VARIABLES ${vars(o, 'dep')[0]}`, `/METHOD=ENTER ${b1.join(' ')}`, b2.length ? `/METHOD=ENTER ${b2.join(' ')}` : null, f.length ? `/CATEGORICAL=${f.join(' ')}` : null, '/PRINT=CI(95)']);
   },
   reliability: (o) => join([`RELIABILITY /VARIABLES=${vars(o, 'vars').join(' ')}`, "/SCALE('ALL VARIABLES') ALL", '/MODEL=ALPHA', '/SUMMARY=TOTAL']),
   pca: (o, _ctx, notes) => factor(o, notes, 'PC'),
   efa: (o, _ctx, notes) => factor(o, notes, str(o.opts, 'extraction', 'pa') === 'ml' ? 'ML' : 'PAF'),
   clusterKM: (o, _ctx, notes) => {
-    if (on(o.opts, 'standardize')) notes.push('SPSS 的 QUICK CLUSTER 不會自動標準化：請先用 DESCRIPTIVES /SAVE 存出 Z 分數再分群');
+    if (on(o.opts, 'standardize')) notes.push(tx('QUICK CLUSTER in SPSS does not standardize automatically: save z scores with DESCRIPTIVES /SAVE first, then cluster'));
     const pr = [on(o.opts, 'initial') && 'INITIAL', on(o.opts, 'anova', true) && 'ANOVA', on(o.opts, 'dist') && 'DISTAN'].filter(Boolean);
     return join([`QUICK CLUSTER ${vars(o, 'vars').join(' ')}`, '/MISSING=LISTWISE', `/CRITERIA=CLUSTER(${num(o.opts, 'k', 3)}) MXITER(${num(o.opts, 'maxit', 10)}) CONVERGE(0)`, '/METHOD=KMEANS(NOUPDATE)', pr.length ? `/PRINT ${pr.join(' ')}` : null]);
   },
   clusterH: (o, _ctx, notes) => {
-    if (on(o.opts, 'standardize')) notes.push('在 SPSS 要標準化時，請在 PROXIMITIES 或「方法」對話框選擇 Z 分數');
+    if (on(o.opts, 'standardize')) notes.push(tx('To standardize in SPSS, choose z scores in PROXIMITIES or in the “Method” dialog'));
     const method = { average: 'BAVERAGE', within: 'WAVERAGE', ward: 'WARD', single: 'SINGLE', complete: 'COMPLETE', centroid: 'CENTROID', median: 'MEDIAN' }[str(o.opts, 'method', 'average')] ?? 'BAVERAGE';
     const ms = str(o.opts, 'measure', 'seuclid');
     const measure = ms === 'minkowski' ? `MINKOWSKI(${num(o.opts, 'power', 3)})` : ({ seuclid: 'SEUCLID', euclid: 'EUCLID', block: 'BLOCK', chebychev: 'CHEBYCHEV', pearson: 'CORRELATION', cosine: 'COSINE' }[ms] ?? 'SEUCLID');
@@ -137,7 +138,7 @@ const GENERATORS: Record<string, Gen> = {
   survCox: (o, _ctx, notes) => {
     const f = vars(o, 'factors'), s = vars(o, 'strata')[0], tv = vars(o, 'tvars');
     const xs = [...new Set([...vars(o, 'covs'), ...tv]), ...f];
-    if (tv.length) notes.push(`時間相依共變數在 SPSS 需要另外寫 TIME PROGRAM（COMPUTE T_COV_ = T_ * ${tv[0]}.），這裡沒有產生`);
+    if (tv.length) notes.push(tx('A time-dependent covariate requires a separate TIME PROGRAM in SPSS (COMPUTE T_COV_ = T_ * {0}.), which is not generated here', tv[0]));
     const method = { enter: 'ENTER', forward: 'FSTEP(LR)', backward: 'BSTEP(LR)' }[str(o.opts, 'method', 'enter')] ?? 'ENTER';
     const first = str(o.opts, 'ref', 'last') === 'first';
     return join([`COXREG ${vars(o, 'time')[0]}`, `/STATUS=${vars(o, 'status')[0]}(${num(o.opts, 'event', 1)})`, s ? `/STRATA=${s}` : null, f.length ? `/CATEGORICAL=${f.join(' ')}` : null, ...f.map((v) => `/CONTRAST (${v})=Indicator${first ? '(1)' : ''}`), `/METHOD=${method} ${xs.join(' ')}`, on(o.opts, 'plot') && '/PLOT SURVIVAL', `/PRINT=CI(${num(o.opts, 'ciWidth', 95)})`, `/CRITERIA=PIN(${p(num(o.opts, 'pin', 0.05))}) POUT(${p(num(o.opts, 'pout', 0.1))}) ITERATE(20)`]);
@@ -177,16 +178,17 @@ const GENERATORS: Record<string, Gen> = {
   },
   chartPie: (o) => join([`GRAPH /PIE=COUNT BY ${vars(o, 'x')[0]}`]),
   chartScatter: (o) => join([`GRAPH /SCATTERPLOT(BIVAR)=${vars(o, 'x')[0]} WITH ${vars(o, 'y')[0]}${vars(o, 'group')[0] ? ` BY ${vars(o, 'group')[0]}` : ''}`]),
+  chartScatter3D: (o) => join([`GRAPH /SCATTERPLOT(XYZ)=${vars(o, 'x')[0]} WITH ${vars(o, 'y')[0]} WITH ${vars(o, 'z')[0]}${vars(o, 'group')[0] ? ` BY ${vars(o, 'group')[0]}` : ''}`]),
   chartScatMat: (o) => join([`GRAPH /SCATTERPLOT(MATRIX)=${vars(o, 'vars').join(' ')}`]),
   chartMeans: (o) => join([`GRAPH /ERRORBAR(${str(o.opts, 'error', 'ci') === 'se' ? 'STERROR 1' : 'CI 95'})=${vars(o, 'y')[0]} BY ${vars(o, 'group')[0]}`]),
 };
 
 function factor(o: AnalysisOptions, notes: string[], extraction: string): string {
   const m = str(o.opts, 'nFactorMethod', 'parallel');
-  if (m === 'parallel') notes.push('SPSS 沒有內建平行分析，這裡改用「特徵值大於 1」的準則');
+  if (m === 'parallel') notes.push(tx('SPSS has no built-in parallel analysis; the “eigenvalues greater than 1” criterion is used here instead'));
   const crit = m === 'fixed' ? `FACTORS(${num(o.opts, 'nFactors', 1)})` : `MINEIGEN(${num(o.opts, 'minEigen', 1)})`;
   const rot = { none: 'NOROTATE', varimax: 'VARIMAX', quartimax: 'QUARTIMAX', promax: 'PROMAX(4)', oblimin: 'OBLIMIN(0)' }[str(o.opts, 'rotation', 'varimax')];
-  if (!rot) notes.push('SPSS 沒有這個轉軸方法，這裡改用 VARIMAX');
+  if (!rot) notes.push(tx('SPSS does not have this rotation method; VARIMAX is used here instead'));
   return join([`FACTOR /VARIABLES ${vars(o, 'vars').join(' ')}`, '/MISSING LISTWISE', '/PRINT INITIAL KMO EXTRACTION ROTATION', on(o.opts, 'screePlot') && '/PLOT EIGEN', `/CRITERIA ${crit} ITERATE(25)`, `/EXTRACTION ${extraction}`, `/ROTATION ${rot ?? 'VARIMAX'}`]);
 }
 
@@ -204,9 +206,9 @@ export interface Pasted {
 export function spssSyntax(def: AnalysisDef, o: AnalysisOptions, ctx: PasteContext): Pasted {
   const gen = GENERATORS[def.id];
   const notes: string[] = [];
-  if (!gen) return { syntax: null, notes: ['這項分析在本系統讀得懂的 SPSS 語法子集裡沒有對應的指令'] };
+  if (!gen) return { syntax: null, notes: [tx('This analysis has no matching command in the subset of SPSS syntax this app can read')] };
   // 必填的欄位還沒放變數時不產生語法
-  for (const s of def.slots) if (!s.optional && s.kind !== 'pairs' && vars(o, s.name).length < (s.min ?? 1)) return { syntax: null, notes: [`請先指定「${s.label}」`] };
+  for (const s of def.slots) if (!s.optional && s.kind !== 'pairs' && vars(o, s.name).length < (s.min ?? 1)) return { syntax: null, notes: [tx('Specify “{0}” first', tx(s.label))] };
   const syntax = gen(o, ctx, notes);
-  return { syntax, notes: syntax ? notes : ['請先完成必要的設定'] };
+  return { syntax, notes: syntax ? notes : [tx('Complete the required settings first')] };
 }

@@ -63,6 +63,10 @@ export abstract class WebREngineBase implements ComputeEngine {
     });
   }
 
+  setLang(dict: Record<string, string> | null): Promise<void> {
+    return this.enqueue(() => (dict ? this.void('pu_set_tx(d)', { d: JSON.stringify(dict) }) : this.void('pu_set_tx(NULL)')));
+  }
+
   run(req: RunRequest): Promise<RunResult> {
     return this.enqueue(async () => {
       try {

@@ -61,13 +61,13 @@ pu_op_aggregate <- function(o) {
     out[[length(out) + 1]] <<- pu_out_var(name, vals, label, type)
   }
   if (!expand) for (j in seq_along(by)) out[[length(out) + 1]] <- pu_out_var(by[j], bycols[[j]][gi$first], "", .pu$meta[[by[j]]]$type)
-  FN_LABEL <- c(mean = "平均數", sum = "總和", sd = "標準差", median = "中位數", min = "最小值", max = "最大值", n = "有效個數", nmiss = "遺漏個數", first = "第一個值", last = "最後一個值")
+  FN_LABEL <- c(mean = pu_tx("Mean"), sum = pu_tx("Sum"), sd = pu_tx("Std. deviation"), median = pu_tx("Median"), min = pu_tx("Minimum"), max = pu_tx("Maximum"), n = pu_tx("Valid N"), nmiss = pu_tx("Missing N"), first = pu_tx("First value"), last = pu_tx("Last value"))
   for (a in o$aggs) {
     fn <- a$fn
     if (fn %in% c("first", "last")) {
       x <- pu_raw(a$src)[rows]
       vals <- unlist(lapply(seq_len(gi$n), function(g) { v <- x[gi$id == g]; v <- v[!is.na(v)]; if (!length(v)) NA else if (fn == "first") v[1] else v[length(v)] }))
-      put(a$name, vals, sprintf("%s 的%s", a$src, FN_LABEL[[fn]]), .pu$meta[[a$src]]$type)
+      put(a$name, vals, sprintf(pu_tx("%2$s of %1$s"), a$src, FN_LABEL[[fn]]), .pu$meta[[a$src]]$type)
     } else {
       x <- pu_column(a$src, "numeric")[rows]
       vals <- vapply(seq_len(gi$n), function(g) {
@@ -76,10 +76,10 @@ pu_op_aggregate <- function(o) {
         if (fn == "nmiss") return(as.numeric(sum(w[is.na(v)])))
         as.numeric(fns[[fn]](v[!is.na(v)], w[!is.na(v)]))
       }, numeric(1))
-      put(a$name, vals, sprintf("%s 的%s", a$src, FN_LABEL[[fn]]))
+      put(a$name, vals, sprintf(pu_tx("%2$s of %1$s"), a$src, FN_LABEL[[fn]]))
     }
   }
-  if (!is.null(o$count) && nzchar(o$count)) put(o$count, as.numeric(tapply(wt, factor(gi$id, levels = seq_len(gi$n)), sum)), if (weighted) "觀察值個數（加權）" else "觀察值個數")
+  if (!is.null(o$count) && nzchar(o$count)) put(o$count, as.numeric(tapply(wt, factor(gi$id, levels = seq_len(gi$n)), sum)), if (weighted) pu_tx("Number of cases (weighted)") else pu_tx("Number of cases"))
   list(n = if (expand) n_all else gi$n, vars = out, weighted = weighted)
 }
 
@@ -133,7 +133,7 @@ pu_op_transpose <- function(o) {
     lab <- ifelse(grepl("^[0-9.]", lab), paste0("V", lab), lab)
     newn <- make.unique(lab, sep = "_")
   }
-  out <- list(pu_out_var("CASE_LBL", vars, "原本的變數名稱", "text"))
+  out <- list(pu_out_var("CASE_LBL", vars, pu_tx("Original variable name"), "text"))
   for (i in seq_len(n)) out[[length(out) + 1]] <- pu_out_var(newn[i], as.numeric(M[i, ]), "", "numeric")
   list(n = length(vars), vars = out)
 }

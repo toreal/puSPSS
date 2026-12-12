@@ -1,3 +1,4 @@
+import { tx } from '../i18n';
 // SPSS 語法的前置處理：巨集（DEFINE … !ENDDEFINE）與 DO REPEAT … END REPEAT 的文字展開。
 // 展開後得到一般的指令清單，再交給 spss.ts 解析。只支援常用的子集，不支援的寫法會回報錯誤。
 
@@ -75,7 +76,7 @@ function parseArgs(decl: string): MacroArg[] {
     const t = p.trim();
     if (!t) continue;
     const m = t.match(/^(!POS(?:ITIONAL)?|[^\s=]+)\s*=?\s*([\s\S]*)$/i);
-    if (!m) throw new Error(`無法解讀巨集引數「${t}」`);
+    if (!m) throw new Error(tx('Cannot parse macro argument “{0}”', t));
     const positional = /^!POS/i.test(m[1]);
     const rest = m[2];
     let spec: ArgKind;
@@ -84,7 +85,7 @@ function parseArgs(decl: string): MacroArg[] {
     else if ((mm = rest.match(/!CHAREND\s*\(\s*(['"])(.)\1\s*\)/i))) spec = { kind: 'charend', ch: mm[2] };
     else if ((mm = rest.match(/!ENCLOSE\s*\(\s*(['"])(.)\1\s*,\s*(['"])(.)\3\s*\)/i))) spec = { kind: 'enclose', open: mm[2], close: mm[4] };
     else if (/!CMDEND/i.test(rest)) spec = { kind: 'cmdend' };
-    else throw new Error(`巨集引數「${m[1]}」需要指定 !TOKENS(n)、!CHAREND('字元')、!ENCLOSE('(', ')') 或 !CMDEND`);
+    else throw new Error(tx('Macro argument “{0}” must specify !TOKENS(n), !CHAREND(\'char\'), !ENCLOSE(\'(\', \')\') or !CMDEND', m[1]));
     const d = rest.match(/!DEFAULT\s*\(([^)]*)\)/i);
     out.push({ name: positional ? null : m[1].replace(/^!/, ''), spec, def: d ? d[1].trim() : '' });
   }
@@ -102,13 +103,13 @@ function bindArgs(macro: Macro, call: string): Record<string, string> {
       const j = toks.indexOf(spec.ch, i);
       return j < 0 ? [toks.slice(i).join(' '), toks.length] : [toks.slice(i, j).join(' '), j + 1];
     }
-    if (toks[i] !== spec.open) throw new Error(`巨集 ${macro.name} 的引數需要以 ${spec.open} 開頭`);
+    if (toks[i] !== spec.open) throw new Error(tx('The argument of macro {0} must start with {1}', macro.name, spec.open));
     let depth = 0;
     for (let j = i; j < toks.length; j++) {
       if (toks[j] === spec.open) depth++;
       else if (toks[j] === spec.close && --depth === 0) return [toks.slice(i + 1, j).join(' '), j + 1];
     }
-    throw new Error(`巨集 ${macro.name} 的引數缺少 ${spec.close}`);
+    throw new Error(tx('The argument of macro {0} is missing {1}', macro.name, spec.close));
   };
   let i = 0, pos = 0;
   const positional = macro.args.filter((a) => a.name === null);
@@ -130,7 +131,7 @@ function bindArgs(macro: Macro, call: string): Record<string, string> {
       i++;
       continue;
     }
-    if (!isKey(i)) throw new Error(`巨集 ${macro.name} 無法解讀引數「${toks[i]}」`);
+    if (!isKey(i)) throw new Error(tx('Macro {0} cannot parse argument “{1}”', macro.name, toks[i]));
     const a = keyed.find((k) => k.name!.toUpperCase() === toks[i].replace(/^!/, '').toUpperCase())!;
     const [v, next] = take(a.spec, i + 2);
     vals[a.name!.toUpperCase()] = v;
@@ -169,7 +170,7 @@ function macroFunctions(text: string): string {
 function macroControl(body: string): string {
   let guard = 0;
   for (;;) {
-    if (guard++ > 500) throw new Error('巨集的 !DO／!IF 結構太複雜或沒有結束');
+    if (guard++ > 500) throw new Error(tx('The macro\'s !DO/!IF structure is too complex or is not closed'));
     // 最內層的 !DO：最後一個 !DO 與它後面第一個 !DOEND
     const dos = [...body.matchAll(/!DO\b(?!END)/gi)];
     const ifs = [...body.matchAll(/!IF\b(?!END)/gi)];
@@ -178,7 +179,7 @@ function macroControl(body: string): string {
     if (lastDo < 0 && lastIf < 0) break;
     if (lastDo > lastIf) {
       const end = body.slice(lastDo).search(/!DOEND\b/i);
-      if (end < 0) throw new Error('!DO 缺少對應的 !DOEND');
+      if (end < 0) throw new Error(tx('!DO has no matching !DOEND'));
       const inner = body.slice(lastDo, lastDo + end);
       let out = '';
       let m: RegExpMatchArray | null;
@@ -186,18 +187,18 @@ function macroControl(body: string): string {
         for (const v of mtokens(macroFunctions(m[2]))) out += replaceBang(m[3], m[1], v);
       } else if ((m = inner.match(/^!DO\s+(![^\s=]+)\s*=\s*(-?\d+)\s+!TO\s+(-?\d+)(?:\s+!BY\s+(-?\d+))?([\s\S]*)$/i))) {
         const from = Number(m[2]), to = Number(m[3]), by = m[4] ? Number(m[4]) : 1;
-        if (by === 0 || Math.abs((to - from) / by) > 1000) throw new Error('!DO 迴圈的次數必須在 1,000 次以內');
+        if (by === 0 || Math.abs((to - from) / by) > 1000) throw new Error(tx('A !DO loop may run at most 1,000 times'));
         for (let k = from; by > 0 ? k <= to : k >= to; k += by) out += replaceBang(m[5], m[1], String(k));
-      } else throw new Error('!DO 需要寫成「!DO !i = 1 !TO 3」或「!DO !v !IN (清單)」');
+      } else throw new Error(tx('!DO must be written as “!DO !i = 1 !TO 3” or “!DO !v !IN (list)”'));
       body = body.slice(0, lastDo) + out + body.slice(lastDo + end).replace(/^!DOEND\b\.?/i, '');
     } else {
       const end = body.slice(lastIf).search(/!IFEND\b/i);
-      if (end < 0) throw new Error('!IF 缺少對應的 !IFEND');
+      if (end < 0) throw new Error(tx('!IF has no matching !IFEND'));
       const inner = body.slice(lastIf, lastIf + end);
       const m = inner.match(/^!IF\s*\(([\s\S]*?)\)\s*!THEN([\s\S]*?)(?:!ELSE([\s\S]*))?$/i);
-      if (!m) throw new Error('!IF 需要寫成「!IF (a !EQ b) !THEN … !ELSE … !IFEND」');
+      if (!m) throw new Error(tx('!IF must be written as “!IF (a !EQ b) !THEN … !ELSE … !IFEND”'));
       const c = macroFunctions(m[1]).match(/^\s*([\s\S]*?)\s*(!EQ|!NE|=|<>|~=)\s*([\s\S]*?)\s*$/i);
-      if (!c) throw new Error('!IF 的條件只支援 !EQ 與 !NE');
+      if (!c) throw new Error(tx('!IF conditions support only !EQ and !NE'));
       const eq = unquote(c[1].trim()).toUpperCase() === unquote(c[3].trim()).toUpperCase();
       const yes = /^(!EQ|=)$/i.test(c[2]) ? eq : !eq;
       body = body.slice(0, lastIf) + (yes ? m[2] : (m[3] ?? '')) + body.slice(lastIf + end).replace(/^!IFEND\b\.?/i, '');
@@ -239,7 +240,7 @@ function standIns(list: string, varNames: string[]): string[] {
       } else if (ia >= 0 && ib >= ia) out.push(...varNames.slice(ia + 1, ib + 1));
       else {
         const ma = a.match(/^(.*?)(\d+)$/), mb = b.match(/^(.*?)(\d+)$/);
-        if (!ma || !mb || ma[1].toUpperCase() !== mb[1].toUpperCase() || Number(mb[2]) < Number(ma[2])) throw new Error(`無法解讀「${a} TO ${b}」`);
+        if (!ma || !mb || ma[1].toUpperCase() !== mb[1].toUpperCase() || Number(mb[2]) < Number(ma[2])) throw new Error(tx('Cannot parse “{0} TO {1}”', a, b));
         for (let k = Number(ma[2]) + 1; k <= Number(mb[2]); k++) out.push(ma[1] + String(k).padStart(ma[2].startsWith('0') ? ma[2].length : 0, '0'));
       }
     } else out.push(toks[i]);
@@ -259,14 +260,14 @@ export function expandSyntax(src: string, varNames: string[] = []): RawCommand[]
       try {
         if (/^DEFINE\b/i.test(head)) {
           const m = c.text.match(/^\s*DEFINE\s+([^\s(]+)\s*\(([\s\S]*)$/i);
-          if (!m) throw new Error('DEFINE 需要寫成「DEFINE !名稱 (引數)」');
+          if (!m) throw new Error(tx('DEFINE must be written as “DEFINE !name (arguments)”'));
           // 引數宣告到對應的右括號為止，之後是巨集內容的第一個指令
           let dp = 1, k = 0;
           for (; k < m[2].length && dp > 0; k++) {
             if (m[2][k] === '(') dp++;
             else if (m[2][k] === ')') dp--;
           }
-          if (dp !== 0) throw new Error('DEFINE 的引數宣告缺少右括號');
+          if (dp !== 0) throw new Error(tx('The DEFINE argument declaration is missing a closing parenthesis'));
           const body: string[] = [];
           const first = m[2].slice(k).trim();
           let j = i + 1;
@@ -283,7 +284,7 @@ export function expandSyntax(src: string, varNames: string[] = []): RawCommand[]
             }
             body.push(cmds[j].text);
           }
-          if (!closed) throw new Error(`巨集 ${m[1]} 缺少 !ENDDEFINE`);
+          if (!closed) throw new Error(tx('Macro {0} is missing !ENDDEFINE', m[1]));
           macros.set(m[1].toUpperCase(), { name: m[1], args: parseArgs(m[2].slice(0, k - 1)), body: body.filter(Boolean).join('.\n') + '.' });
           i = j - 1;
           continue;
@@ -292,14 +293,14 @@ export function expandSyntax(src: string, varNames: string[] = []): RawCommand[]
           let j = i + 1;
           const body: { line: number; text: string }[] = [];
           for (; j < cmds.length && !/^END REPEAT\b/i.test(cmds[j].text.trim()); j++) body.push(cmds[j]);
-          if (j >= cmds.length) throw new Error('DO REPEAT 缺少 END REPEAT');
+          if (j >= cmds.length) throw new Error(tx('DO REPEAT is missing END REPEAT'));
           const sets = c.text.replace(/^\s*DO\s+REPEAT\s*/i, '').split('/').map((p) => {
             const mm = p.match(/^\s*([^\s=]+)\s*=\s*([\s\S]+)$/);
-            if (!mm) throw new Error('DO REPEAT 需要寫成「DO REPEAT 代號 = 清單 [/ 代號 = 清單]」');
+            if (!mm) throw new Error(tx('DO REPEAT must be written as “DO REPEAT standin = list [/ standin = list]”'));
             return { name: mm[1], values: standIns(mm[2], varNames) };
           });
           const n = sets[0].values.length;
-          if (!n || sets.some((s) => s.values.length !== n)) throw new Error('DO REPEAT 每個代號的清單長度必須相同');
+          if (!n || sets.some((s) => s.values.length !== n)) throw new Error(tx('In DO REPEAT, the lists of all stand-in names must have the same length'));
           const expanded: { line: number; text: string }[] = [];
           for (let k = 0; k < n; k++)
             for (const b of body) {
@@ -315,7 +316,7 @@ export function expandSyntax(src: string, varNames: string[] = []): RawCommand[]
         const firstWord = head.split(/[\s(]/)[0].toUpperCase();
         const macro = macros.get(firstWord);
         if (macro) {
-          if (depth > 20) throw new Error('巨集呼叫的層數太多（可能是巨集呼叫自己）');
+          if (depth > 20) throw new Error(tx('Macro calls are nested too deeply (a macro may be calling itself)'));
           const text = expandMacro(macro, c.text.trim().slice(firstWord.length));
           out.push(...run(splitCommands(text), depth + 1, at(c)));
           continue;

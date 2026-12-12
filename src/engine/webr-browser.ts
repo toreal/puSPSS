@@ -8,6 +8,7 @@ const runtimeSource = Object.keys(runtimeParts)
   .join('\n');
 import type { ProgressEvent } from './types';
 import { WebREngineBase } from './webr-core';
+import { tx } from '../i18n';
 
 interface Manifest {
   built?: string;
@@ -22,6 +23,9 @@ interface Manifest {
  * 下載失敗時重試。套件庫約 55 MB、分成數段同時下載，連線不穩時任何一段中斷都會讓整個引擎啟動失敗，
  * 所以每一段各自重試，最後仍失敗才回報，並指出是哪一個檔案。
  */
+/** 下載失敗（已是給使用者看的訊息，不需再包一層說明） */
+class DownloadError extends Error {}
+
 async function retry<T>(name: string, task: () => Promise<T>, attempts = 4): Promise<T> {
   let last: unknown;
   for (let i = 0; i < attempts; i++) {
@@ -32,8 +36,8 @@ async function retry<T>(name: string, task: () => Promise<T>, attempts = 4): Pro
       last = e;
     }
   }
-  const why = String((last as Error)?.message ?? last);
-  throw new Error(/^無法下載/.test(why) ? why : `無法下載 R 套件庫（${name}）：連線中斷，已重試 ${attempts - 1} 次。請確認網路連線後重新整理頁面；重新整理前請先儲存專案檔。`);
+  if (last instanceof DownloadError) throw last;
+  throw new DownloadError(tx('Could not download the R package library ({0}): the connection was lost after {1} retries.', name, attempts - 1) + tx('Check your network connection and reload the page; save the project file before reloading.'));
 }
 
 export class BrowserWebREngine extends WebREngineBase {
@@ -62,7 +66,7 @@ export class BrowserWebREngine extends WebREngineBase {
           loaded -= mine;
           mine = 0;
           const res = await fetch(`${base}rlib/${name}${ver}`, { cache });
-          if (!res.ok || !res.body) throw new Error(`無法下載 R 套件庫（${name}：HTTP ${res.status}）`);
+          if (!res.ok || !res.body) throw new DownloadError(tx('Could not download the R package library ({0}: HTTP {1})', name, res.status));
           const reader = res.body.getReader();
           const chunks: Uint8Array[] = [];
           let size = 0;
@@ -90,7 +94,7 @@ export class BrowserWebREngine extends WebREngineBase {
     // 檔案內容在 R 讀取時才從 Blob 取出，不需要先解開成上萬個檔案。
     const unpack = async (parts: Uint8Array[]) => {
       const size = parts.reduce((n, p) => n + p.length, 0);
-      if (size !== manifest.bytes) throw new Error(`大小不符（應為 ${manifest.bytes} 位元組，實際 ${size}）`);
+      if (size !== manifest.bytes) throw new Error(tx('size mismatch (expected {0} bytes, got {1})', manifest.bytes, size));
       onProgress?.({ stage: 'unpack' });
       // 不用 new Response(stream).blob()：Chrome 會把來自串流的大型 Blob 寫到磁碟，
       // 磁碟空間不足時直接失敗（錯誤訊息還是「Failed to fetch」）。改成自己讀出解壓後的區塊，在記憶體中組成 Blob。
@@ -109,14 +113,14 @@ export class BrowserWebREngine extends WebREngineBase {
           chunks.push(value);
         }
       } catch {
-        throw new Error('內容損毀');
+        throw new Error(tx('corrupt content'));
       }
       const image = new Blob(chunks as BlobPart[]);
       try {
         // 確認 Blob 真的讀得到（瀏覽器儲存空間不足時，建立不會報錯，讀取才會失敗）
         await image.slice(-16).arrayBuffer();
       } catch {
-        throw new Error('瀏覽器無法暫存解開後的套件庫，可能是電腦的磁碟空間不足');
+        throw new Error(tx('the browser could not store the unpacked library temporarily; the computer may be low on disk space'));
       }
       return image;
     };
@@ -124,12 +128,13 @@ export class BrowserWebREngine extends WebREngineBase {
     try {
       blob = await unpack(await download('default'));
     } catch (e) {
-      if (/^無法下載/.test(String((e as Error)?.message))) throw e;
+      if (e instanceof DownloadError) throw e;
       try {
         blob = await unpack(await download('reload'));
       } catch (e2) {
         const why = String((e2 as Error)?.message ?? e2);
-        throw new Error(/^無法下載/.test(why) ? why : `R 套件庫下載後無法解開（${why}）。可能是瀏覽器快取了不完整的檔案：請清除這個網站的快取後重新整理頁面；重新整理前請先儲存專案檔。`);
+        if (e2 instanceof DownloadError) throw e2;
+        throw new Error(tx('The R package library was downloaded but could not be unpacked ({0}). The browser may have cached an incomplete file: clear the cache for this site and reload the page; save the project file before reloading.', why));
       }
     }
     const metadata = await retry(manifest.metadata, async () => (await fetch(`${base}rlib/${manifest.metadata}${ver}`, { cache: 'no-cache' })).json());

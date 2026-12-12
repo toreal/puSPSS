@@ -202,10 +202,10 @@ pu_an_discrim <- function(data, group, vars, method = "enter", fin = 3.84, fout 
     }
     codes <- pu_level_codes(group, lv)
     member <- rep(NA_real_, nrow(data)); member[ok] <- if (is.null(codes)) pred else codes[pred]
-    saved[[1]] <- list(name = "預測組別", label = sprintf("區別分析的預測組別（%s）", group), values = member)
+    saved[[1]] <- list(name = pu_tx("PredictedGroup"), label = sprintf(pu_tx("Predicted group from discriminant analysis (%s)"), group), values = member)
   }
   sc <- rep(NA_real_, nrow(data)); sc[ok] <- Z[, 1]
-  saved[[length(saved) + 1]] <- list(name = "區別分數1", label = "區別函數 1 的分數", values = sc)
+  saved[[length(saved) + 1]] <- list(name = pu_tx("DiscScore1"), label = pu_tx("Scores on discriminant function 1"), values = sc)
   if (isTRUE(plot)) {
     gg <- asNamespace("ggplot2")
     shapes <- rep(c(1, 16, 2, 17, 0, 15, 5, 4), length.out = k)
@@ -215,11 +215,11 @@ pu_an_discrim <- function(data, group, vars, method = "enter", fin = 3.84, fout 
         cd <- data.frame(x = cent[, 1], y = cent[, 2])
         pl <- gg$ggplot(dd, gg$aes(x = x, y = y, shape = g)) + gg$geom_point(size = 2, colour = "grey25") +
           gg$geom_point(data = cd, gg$aes(x = x, y = y), inherit.aes = FALSE, shape = 3, size = 5, stroke = 1.5, colour = "black") +
-          gg$scale_shape_manual(values = shapes) + gg$labs(x = "函數 1", y = "函數 2", shape = pu_label(group)) + pu_theme()
+          gg$scale_shape_manual(values = shapes) + gg$labs(x = pu_tx("Function 1"), y = pu_tx("Function 2"), shape = pu_label(group)) + pu_theme()
       } else {
         dd <- data.frame(x = Z[, 1], g = g)
         pl <- gg$ggplot(dd, gg$aes(x = g, y = x)) + gg$geom_boxplot(fill = "grey72", colour = "grey15", width = 0.5, outlier.shape = 1) +
-          gg$labs(x = pu_label(group), y = "區別函數 1 的分數") + pu_theme()
+          gg$labs(x = pu_label(group), y = pu_tx("Scores on discriminant function 1")) + pu_theme()
       }
       print(pl)
     }))

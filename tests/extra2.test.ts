@@ -8,7 +8,7 @@ import type { AnalysisOptions } from '../src/analyses/types';
 import type { RItem, RunResult } from '../src/engine/types';
 import { hasTranslation } from '../src/results/i18n';
 import { NodeWebREngine } from './node-engine';
-import { cell, classData, images, num, payload, table, tables, type TestVar } from './helpers';
+import { cell, classData, images, num, payload, plots3d, table, tables, type TestVar } from './helpers';
 
 const engine = new NodeWebREngine();
 const TOL = 5;
@@ -595,6 +595,49 @@ describe('小數加權：直接以加權值計算', () => {
     await engine.sync({ ...payload(fracData), weight: 'w' });
     const other = ok(await run('reliability', { vars: ['q1', 'q2', 'q3'], revItems: [] }));
     expect(other.warnings).toContain('PU_WEIGHT_ROUNDED');
+    await engine.sync(payload(data));
+  });
+});
+
+describe('3D 散佈圖', () => {
+  it('回傳有效觀察值的座標、分組與迴歸平面（與 lm 一致）', async () => {
+    const res = ok(await run('chartScatter3D', { x: ['期中考'], y: ['讀書時數'], z: ['期末考'], group: ['性別'] }, { plane: true, drop: true, size: 150, zlab: '成績' }));
+    const [p] = plots3d(res.items);
+    expect(images(res.items).length).toBe(0);
+    const d = frame(['期中考', '讀書時數', '期末考']);
+    const [n] = await R(`nrow(${d})`);
+    expect(res.n).toBe(n);
+    expect(p.x.length).toBe(n);
+    expect(p.y.length).toBe(n);
+    expect(p.z.length).toBe(n);
+    expect(p.rows.length).toBe(n);
+    // 期中考有遺漏值、期末考有遺漏值代碼 999：這些列不在圖上
+    expect(n).toBeLessThan(120);
+    expect(Math.max(...p.z)).toBeLessThan(999);
+    expect(new Set(p.rows).size).toBe(n);
+    expect(p.levels).toEqual(['男', '女']);
+    expect(p.g!.every((g) => g === 0 || g === 1)).toBe(true);
+    expect(p.labels).toMatchObject({ z: '成績', group: '性別' });
+    expect(p.drop).toBe(true);
+    expect(p.size).toBeCloseTo(1.5, 10);
+    const coef = await R(`local({ d <- ${d}; f <- lm(v3 ~ v1 + v2, d); c(coef(f), summary(f)$r.squared) })`);
+    expect(p.plane!.b0).toBeCloseTo(coef[0], TOL);
+    expect(p.plane!.b1).toBeCloseTo(coef[1], TOL);
+    expect(p.plane!.b2).toBeCloseTo(coef[2], TOL);
+    expect(p.plane!.r2).toBeCloseTo(coef[3], TOL);
+  });
+
+  it('沒有分組、不畫平面時不帶這些欄位；有效資料太少時回報錯誤', async () => {
+    const res = ok(await run('chartScatter3D', { x: ['期中考'], y: ['讀書時數'], z: ['期末考'] }));
+    const [p] = plots3d(res.items);
+    expect(p.levels).toBeUndefined();
+    expect(p.plane ?? null).toBeNull();
+    expect(p.drop).toBe(false);
+    expect(p.labels.x).toBe('期中考成績');
+    await engine.sync({ ...payload(data), filter: Array.from({ length: 120 }, (_, i) => i < 2) });
+    const few = await run('chartScatter3D', { x: ['期中考'], y: ['讀書時數'], z: ['期末考'] });
+    expect(few.ok).toBe(false);
+    if (!few.ok) expect(few.error).toMatch(/PU_FEWDATA/);
     await engine.sync(payload(data));
   });
 });

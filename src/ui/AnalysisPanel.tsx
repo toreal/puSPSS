@@ -9,11 +9,12 @@ import { svgDataUrl } from '../results/svg';
 import { PASTEABLE, spssSyntax } from '../syntax/paste';
 import { useStore } from './hooks';
 import { MeasureBadge } from './Modal';
+import { enTitle, tx } from '../i18n';
 
 type Pair = { i1: string | null; i2: string | null };
 
 /** 預設收合的選項分組 */
-const COLLAPSED = new Set(['外觀（圖表編輯器）', '座標軸刻度']);
+const COLLAPSED = new Set(['Appearance (chart editor)', 'Axis scale']);
 
 function firstImage(items: RItem[]): string | null {
   for (const it of items) {
@@ -78,9 +79,9 @@ function accepts(slot: SlotDef, v: Variable): boolean {
 }
 
 function whyNot(slot: SlotDef, v: Variable): string {
-  if (slot.numericOnly && v.type !== 'numeric') return `「${v.name}」不是數值型變數`;
-  const names = { nominal: '名義', ordinal: '次序', continuous: '連續' };
-  return `「${slot.label}」只接受${slot.accepts.map((m) => names[m]).join('或')}變數，「${v.name}」是${names[v.measure]}變數。可到變數檢視修改測量尺度。`;
+  if (slot.numericOnly && v.type !== 'numeric') return tx('“{0}” is not a numeric variable', v.name);
+  const names = { nominal: tx('nominal'), ordinal: tx('ordinal'), continuous: tx('continuous') };
+  return tx('“{0}” accepts only {1} variables; “{2}” is a {3} variable. You can change the measurement level in Variable View.', tx(slot.label), slot.accepts.map((m) => names[m]).join(tx(' or ')), v.name, names[v.measure]);
 }
 
 function OptionControl({ od, block }: { od: OptionDef; block: AnalysisBlock }) {
@@ -94,17 +95,17 @@ function OptionControl({ od, block }: { od: OptionDef; block: AnalysisBlock }) {
       return (
         <label className={`opt check${disabled ? ' disabled' : ''}`}>
           <input type="checkbox" checked={value === true} disabled={disabled} onChange={(e) => set(e.target.checked)} />
-          <span>{od.label}</span>
+          <span>{tx(od.label)}</span>
         </label>
       );
     case 'choice':
       return (
         <div className={`opt${disabled ? ' disabled' : ''}`}>
-          <label htmlFor={id}>{od.label}</label>
+          <label htmlFor={id}>{tx(od.label)}</label>
           <select id={id} value={String(value)} disabled={disabled} onChange={(e) => set(e.target.value)}>
             {od.choices.map((c) => (
               <option key={c.value} value={c.value}>
-                {c.label}
+                {tx(c.label)}
               </option>
             ))}
           </select>
@@ -114,11 +115,11 @@ function OptionControl({ od, block }: { od: OptionDef; block: AnalysisBlock }) {
       const cur = Array.isArray(value) ? value : [];
       return (
         <fieldset className={`opt multi${disabled ? ' disabled' : ''}`} disabled={disabled}>
-          <legend>{od.label}</legend>
+          <legend>{tx(od.label)}</legend>
           {od.choices.map((c) => (
             <label key={c.value} className="check">
               <input type="checkbox" checked={cur.includes(c.value)} onChange={(e) => set(e.target.checked ? [...cur, c.value] : cur.filter((x) => x !== c.value))} />
-              <span>{c.label}</span>
+              <span>{tx(c.label)}</span>
             </label>
           ))}
         </fieldset>
@@ -127,7 +128,7 @@ function OptionControl({ od, block }: { od: OptionDef; block: AnalysisBlock }) {
     case 'number':
       return (
         <div className={`opt inline${disabled ? ' disabled' : ''}`}>
-          <label htmlFor={id}>{od.label}</label>
+          <label htmlFor={id}>{tx(od.label)}</label>
           <input
             id={id}
             type="number"
@@ -146,8 +147,8 @@ function OptionControl({ od, block }: { od: OptionDef; block: AnalysisBlock }) {
     case 'text':
       return (
         <div className={`opt${disabled ? ' disabled' : ''}`}>
-          <label htmlFor={id}>{od.label}</label>
-          <input id={id} type="text" value={String(value)} placeholder={od.placeholder} disabled={disabled} onChange={(e) => set(e.target.value)} />
+          <label htmlFor={id}>{tx(od.label)}</label>
+          <input id={id} type="text" value={String(value)} placeholder={od.placeholder && tx(od.placeholder)} disabled={disabled} onChange={(e) => set(e.target.value)} />
         </div>
       );
   }
@@ -263,20 +264,20 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
     const cur = ((block.options.slots[name] ?? []) as string[])[0];
     const v = cur ? store.varByName(cur) : undefined;
     return (
-      <div className={`cz ${cls}${dragOver === name ? ' drop' : ''}`} role="group" aria-label={slot.label} title={slot.hint} onDragOver={(e) => allowDrop(e, name)} onDragLeave={() => setDragOver(null)} onDrop={(e) => dropOn(slot, e)}>
+      <div className={`cz ${cls}${dragOver === name ? ' drop' : ''}`} role="group" aria-label={tx(slot.label)} title={slot.hint && tx(slot.hint)} onDragOver={(e) => allowDrop(e, name)} onDragLeave={() => setDragOver(null)} onDrop={(e) => dropOn(slot, e)}>
         <span className="cz-title">{title}</span>
         {cur ? (
           <span className="cz-var" draggable onDragStart={(e) => startDrag(e, [cur], name)}>
             {v && <MeasureBadge measure={v.measure} />}
             <span className="vn" title={cur}>{cur}</span>
-            <button className="icon-btn" aria-label={`移除 ${cur}`} onClick={() => removeFrom(slot, cur)}>
+            <button className="icon-btn" aria-label={tx('Remove {0}', cur)} onClick={() => removeFrom(slot, cur)}>
               ✕
             </button>
           </span>
         ) : (
-          <span className="cz-empty">拖曳變數到這裡</span>
+          <span className="cz-empty">{tx('Drag variables here')}</span>
         )}
-        <button className="arrow" disabled={picked.length === 0} onClick={() => addTo(slot, picked)} aria-label={`把選取的變數加入「${slot.label}」`} title="加入選取的變數">
+        <button className="arrow" disabled={picked.length === 0} onClick={() => addTo(slot, picked)} aria-label={tx('Add the selected variables to “{0}”', tx(slot.label))} title={tx('Add the selected variables')}>
           ➜
         </button>
       </div>
@@ -296,39 +297,39 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
   for (const od of def.options) if (!groups.includes(od.group) && !(def.id === 'chartBuilder' && od.name === 'type')) groups.push(od.group);
 
   return (
-    <section className="apanel" aria-label={`${def.title} 設定`}>
+    <section className="apanel" aria-label={tx('{0} settings', tx(def.title))}>
       <header className="apanel-head">
         <div>
-          <h2>{def.title}</h2>
-          <div className="en">{def.titleEn}{def.rName ? ` · ${def.rName}` : def.fn ? ` · jmv::${def.fn}` : ''}</div>
+          <h2>{tx(def.title)}</h2>
+          <div className="en">{enTitle(def)}{def.rName ? ` · ${def.rName}` : def.fn ? ` · jmv::${def.fn}` : ''}</div>
         </div>
         <div className="apanel-actions">
           {PASTEABLE.has(def.id) && (
             <button
               onClick={() => {
                 const r = spssSyntax(def, block.options, { values: (n) => { const v = store.varByName(n); return v ? store.ds.cols[v.id].filter((x) => x !== null && !v.missing.includes(x as never)) : []; } });
-                if (!r.syntax) return setHint(r.notes[0] ?? '目前的設定無法產生語法');
+                if (!r.syntax) return setHint(r.notes[0] ?? tx('Syntax cannot be generated from the current settings'));
                 setHint(null);
-                store.pasteSyntax([`* ${def.title}.`, ...r.notes.map((n) => `* 注意：${n.replace(/\./g, '．')}.`), r.syntax].join('\n'));
+                store.pasteSyntax([`* ${tx(def.title)}.`, ...r.notes.map((n) => tx('* Note: {0}.', n.replace(/\./g, '．'))), r.syntax].join('\n'));
               }}
-              title="把目前的設定轉成 SPSS 語法，放進語法視窗（檔案 → SPSS 語法）"
+              title={tx('Convert the current settings to SPSS syntax and put it in the syntax window (File → SPSS Syntax)')}
             >
-              貼上語法
+              {tx('Paste Syntax')}
             </button>
           )}
-          <button className="primary" onClick={() => store.setActive(null)} title="關閉設定面板，回到資料（結果會保留）">
-            完成
+          <button className="primary" onClick={() => store.setActive(null)} title={tx('Close the settings panel and return to the data (results are kept)')}>
+            {tx('Done')}
           </button>
         </div>
       </header>
       <div className="apanel-body">
         <div className={`apanel-vars${isBuilder ? ' builder' : ''}`}>
           <div className="avail">
-            <input type="search" placeholder="搜尋變數…" aria-label="搜尋變數" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" placeholder={tx('Search variables…')} aria-label={tx('Search variables')} value={search} onChange={(e) => setSearch(e.target.value)} />
             <ul
               className={`varlist${dragOver === '' ? ' drop' : ''}`}
               role="listbox"
-              aria-label="可用變數"
+              aria-label={tx('Available variables')}
               aria-multiselectable="true"
               onDragOver={(e) => allowDrop(e, '')}
               onDragLeave={() => setDragOver(null)}
@@ -352,12 +353,12 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                     draggable={usable}
                     onDragStart={(e) => startDrag(e, sel && picked.length > 1 ? picked : [v.name], null)}
                     className={`${sel ? 'sel' : ''}${usable ? '' : ' unusable'}`}
-                    title={`${v.label || v.name}${usable ? '（按兩下或拖曳加入）' : '（測量尺度不符合這項分析的任何欄位）'}`}
+                    title={`${v.label || v.name}${usable ? tx(' (double-click or drag to add)') : tx(' (measurement level does not fit any field of this analysis)')}`}
                     onClick={(e) => setPicked(e.metaKey || e.ctrlKey ? (sel ? picked.filter((n) => n !== v.name) : [...picked, v.name]) : [v.name])}
                     onDoubleClick={() => {
                       const s = firstSlotFor(v);
                       if (s) addTo(s, [v.name]);
-                      else setHint(`「${v.name}」的測量尺度不符合這項分析的任何欄位。`);
+                      else setHint(tx('The measurement level of “{0}” does not fit any field of this analysis.', v.name));
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
@@ -378,28 +379,28 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
             </ul>
           </div>
           {isBuilder && (
-            <div className="canvas" aria-label="圖表畫布">
-              <div className="gallery" role="radiogroup" aria-label="圖表類型">
+            <div className="canvas" aria-label={tx('Chart canvas')}>
+              <div className="gallery" role="radiogroup" aria-label={tx('Chart type')}>
                 {typeOpt?.type === 'choice' &&
                   typeOpt.choices.map((c) => (
-                    <button key={c.value} role="radio" aria-checked={curType === c.value} className={`gal${curType === c.value ? ' on' : ''}`} onClick={() => store.updateOptions(block.id, (o) => void (o.opts.type = c.value))} title={c.label}>
+                    <button key={c.value} role="radio" aria-checked={curType === c.value} className={`gal${curType === c.value ? ' on' : ''}`} onClick={() => store.updateOptions(block.id, (o) => void (o.opts.type = c.value))} title={tx(c.label)}>
                       <GalleryIcon type={c.value} />
-                      <span>{c.label}</span>
+                      <span>{tx(c.label)}</span>
                     </button>
                   ))}
               </div>
               <div className="canvas-grid">
-                {zone('panel', 'cz-panel', '面板')}
-                {zone('group', 'cz-group', '分組（圖例）')}
-                {zone('y', 'cz-y', curType === 'box' ? 'Y 軸（變數）' : 'Y 軸')}
+                {zone('panel', 'cz-panel', tx('Panel'))}
+                {zone('group', 'cz-group', tx('Grouping (legend)'))}
+                {zone('y', 'cz-y', curType === 'box' ? tx('Y axis (variables)') : tx('Y axis'))}
                 <div className="cz-preview">
                   {preview ? (
-                    <img src={svgDataUrl(preview)} alt="圖表預覽" />
+                    <img src={svgDataUrl(preview)} alt={tx('Chart preview')} />
                   ) : (
-                    <span className="cz-empty">{block.status === 'running' ? '繪圖中…' : (block.error?.message ?? block.message ?? '把左側的變數拖曳到 X 軸、Y 軸、分組或面板，圖表會即時更新')}</span>
+                    <span className="cz-empty">{block.status === 'running' ? tx('Drawing…') : (block.error?.message ?? block.message ?? tx('Drag variables from the left onto the X axis, Y axis, group or panel; the chart updates instantly'))}</span>
                   )}
                 </div>
-                {zone('x', 'cz-x', curType === 'box' ? 'X 軸（分組，可不放）' : 'X 軸')}
+                {zone('x', 'cz-x', curType === 'box' ? tx('X axis (grouping, optional)') : tx('X axis'))}
               </div>
               {hint && (
                 <div className="slot-hint" role="alert">
@@ -415,12 +416,12 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
               return (
                 <div className="slot" key={slot.name}>
                   <div className="slot-head">
-                    <button className="arrow" disabled={!canAdd} onClick={() => addTo(slot, picked)} aria-label={`把選取的變數加入「${slot.label}」`} title="加入選取的變數">
+                    <button className="arrow" disabled={!canAdd} onClick={() => addTo(slot, picked)} aria-label={tx('Add the selected variables to “{0}”', tx(slot.label))} title={tx('Add the selected variables')}>
                       ➜
                     </button>
                     <span className="slot-label">
-                      {slot.label}
-                      {slot.optional && <span className="optional">（可不填）</span>}
+                      {tx(slot.label)}
+                      {slot.optional && <span className="optional">{tx(' (optional)')}</span>}
                     </span>
                     <span className="slot-accepts">
                       {slot.accepts.map((m) => (
@@ -428,10 +429,10 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                       ))}
                     </span>
                   </div>
-                  {slot.hint && <div className="hint">{slot.hint}</div>}
+                  {slot.hint && <div className="hint">{tx(slot.hint)}</div>}
                   <ul
                     className={`slot-box${slot.multiple ? ' multi' : ''}${dragOver === slot.name ? ' drop' : ''}`}
-                    aria-label={slot.label}
+                    aria-label={tx(slot.label)}
                     onDragOver={(e) => allowDrop(e, slot.name)}
                     onDragLeave={() => setDragOver(null)}
                     onDrop={(e) => dropOn(slot, e)}
@@ -442,7 +443,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                             <span className="vn">
                               {p.i1 ?? '？'} <span className="dash">—</span> {p.i2 ?? '？'}
                             </span>
-                            <button className="icon-btn" aria-label="移除這一對" onClick={() => removeFrom(slot, '', i)}>
+                            <button className="icon-btn" aria-label={tx('Remove this pair')} onClick={() => removeFrom(slot, '', i)}>
                               ✕
                             </button>
                           </li>
@@ -455,21 +456,21 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                               <span className="vn">{n}</span>
                               {slot.multiple && (val as string[]).length > 1 && (
                                 <>
-                                  <button className="icon-btn" aria-label={`${n} 上移`} disabled={i === 0} onClick={() => move(slot, n, -1)}>
+                                  <button className="icon-btn" aria-label={tx('Move {0} up', n)} disabled={i === 0} onClick={() => move(slot, n, -1)}>
                                     ↑
                                   </button>
-                                  <button className="icon-btn" aria-label={`${n} 下移`} disabled={i === (val as string[]).length - 1} onClick={() => move(slot, n, 1)}>
+                                  <button className="icon-btn" aria-label={tx('Move {0} down', n)} disabled={i === (val as string[]).length - 1} onClick={() => move(slot, n, 1)}>
                                     ↓
                                   </button>
                                 </>
                               )}
-                              <button className="icon-btn" aria-label={`移除 ${n}`} onClick={() => removeFrom(slot, n)}>
+                              <button className="icon-btn" aria-label={tx('Remove {0}', n)} onClick={() => removeFrom(slot, n)}>
                                 ✕
                               </button>
                             </li>
                           );
                         })}
-                    {(val as unknown[]).length === 0 && <li className="empty">{slot.kind === 'pairs' ? '依序選兩個變數組成一對' : '把左側變數拖曳到這裡，或選取後按 ➜、直接按兩下'}</li>}
+                    {(val as unknown[]).length === 0 && <li className="empty">{slot.kind === 'pairs' ? tx('Select two variables in turn to form a pair') : tx('Drag variables here from the left, or select them and click ➜, or just double-click')}</li>}
                   </ul>
                 </div>
               );
@@ -493,8 +494,8 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
                 return (
                   <details className="optgroup collapsible" key={g}>
                     <summary>
-                      {g}
-                      {changed > 0 && <span className="changed">已修改 {changed} 項</span>}
+                      {tx(g)}
+                      {changed > 0 && <span className="changed">{tx('Changed:')} {changed} {tx('item(s)')}</span>}
                     </summary>
                     {controls}
                   </details>
@@ -502,7 +503,7 @@ export function AnalysisPanel({ block }: { block: AnalysisBlock }) {
               }
               return (
                 <fieldset className="optgroup" key={g}>
-                  <legend>{g}</legend>
+                  <legend>{tx(g)}</legend>
                   {controls}
                 </fieldset>
               );

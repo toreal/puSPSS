@@ -2,70 +2,71 @@
 import type { Role } from '../../engine/types';
 import type { AnalysisDef } from '../types';
 import { FAC, NUM, b, defaultBuild, need, q, vars } from './common';
+import { tx } from '../../i18n';
 
 export const ANOVA: AnalysisDef[] = [
   // -------------------------------------------------------------- 變異數分析
   {
     id: 'anovaOneW',
-    menu: '變異數分析',
-    title: '單因子變異數分析',
+    menu: 'ANOVA',
+    title: 'One-Way ANOVA',
     titleEn: 'One-Way ANOVA',
     fn: 'anovaOneW',
     phase: 1,
     slots: [
-      { name: 'deps', label: '依變數', multiple: true, ...NUM },
-      { name: 'group', label: '分組變數（因子）', multiple: false, ...FAC },
+      { name: 'deps', label: 'Dependent variable', multiple: true, ...NUM },
+      { name: 'group', label: 'Grouping variable (factor)', multiple: false, ...FAC },
     ],
     options: [
-      b('fishers', "Fisher's F（假設變異數相等）", true, '檢定'),
-      b('welchs', "Welch's F（不假設變異數相等）", true, '檢定'),
-      b('desc', '組別描述統計', true, '附加統計量'),
-      b('descPlot', '平均數圖', false, '附加統計量'),
-      b('eqv', '變異數同質性檢定 Levene', true, '假設檢查'),
-      b('norm', '常態性檢定 Shapiro-Wilk', false, '假設檢查'),
-      b('qq', 'Q-Q 圖', false, '假設檢查'),
+      b('fishers', 'Fisher\'s F (equal variances assumed)', true, 'Tests'),
+      b('welchs', 'Welch\'s F (equal variances not assumed)', true, 'Tests'),
+      b('desc', 'Group descriptives', true, 'Additional statistics'),
+      b('descPlot', 'Means plot', false, 'Additional statistics'),
+      b('eqv', 'Homogeneity of variance test (Levene)', true, 'Assumption checks'),
+      b('norm', 'Normality test (Shapiro-Wilk)', false, 'Assumption checks'),
+      b('qq', 'Q-Q plot', false, 'Assumption checks'),
       {
         name: 'phMethod',
         type: 'choice',
-        label: '事後比較',
+        label: 'Post hoc tests',
         default: 'none',
         choices: [
-          { value: 'none', label: '不做' },
-          { value: 'tukey', label: 'Tukey（變異數相等）' },
-          { value: 'gamesHowell', label: 'Games-Howell（變異數不等）' },
+          { value: 'none', label: 'None' },
+          { value: 'tukey', label: 'Tukey (equal variances)' },
+          { value: 'gamesHowell', label: 'Games-Howell (unequal variances)' },
         ],
-        group: '事後比較',
+        group: 'Post hoc tests',
       },
-      b('phMeanDif', '平均差', true, '事後比較', 'phMethod!=none'),
-      b('phSig', '顯著性 p 值', true, '事後比較', 'phMethod!=none'),
-      b('phTest', '檢定統計量與自由度', false, '事後比較', 'phMethod!=none'),
-      b('phFlag', '標示顯著的比較', false, '事後比較', 'phMethod!=none'),
+      b('phMeanDif', 'Mean difference', true, 'Post hoc tests', 'phMethod!=none'),
+      b('phSig', 'Significance (p value)', true, 'Post hoc tests', 'phMethod!=none'),
+      b('phTest', 'Test statistic and degrees of freedom', false, 'Post hoc tests', 'phMethod!=none'),
+      b('phFlag', 'Flag significant comparisons', false, 'Post hoc tests', 'phMethod!=none'),
       {
         name: 'phExtra',
         type: 'multi',
-        label: '其他事後比較（假設變異數相等）',
+        label: 'Other post hoc tests (equal variances assumed)',
         default: [],
         choices: [
-          { value: 'lsd', label: 'LSD（不校正）' },
+          { value: 'lsd', label: 'LSD (no correction)' },
           { value: 'bonferroni', label: 'Bonferroni' },
           { value: 'sidak', label: 'Sidak' },
           { value: 'scheffe', label: 'Scheffé' },
-          { value: 'snk', label: 'S-N-K（同質子集）' },
-          { value: 'duncan', label: 'Duncan（同質子集）' },
-          { value: 'dunnett', label: 'Dunnett（各組與控制組比較）' },
+          { value: 'snk', label: 'S-N-K (homogeneous subsets)' },
+          { value: 'duncan', label: 'Duncan (homogeneous subsets)' },
+          { value: 'dunnett', label: 'Dunnett (each group vs. control group)' },
         ],
-        group: '事後比較',
+        group: 'Post hoc tests',
       },
       {
         name: 'dunnettRef',
         type: 'choice',
-        label: 'Dunnett 的控制組',
+        label: 'Control group for Dunnett',
         default: 'last',
         choices: [
-          { value: 'last', label: '最後一組' },
-          { value: 'first', label: '第一組' },
+          { value: 'last', label: 'Last group' },
+          { value: 'first', label: 'First group' },
         ],
-        group: '事後比較',
+        group: 'Post hoc tests',
       },
     ],
     build(o) {
@@ -82,9 +83,9 @@ export const ANOVA: AnalysisDef[] = [
         .flatMap((y) =>
           extra.map((m) =>
             m === 'snk' || m === 'duncan'
-              ? `# ${m === 'snk' ? 'S-N-K' : 'Duncan'} 同質子集：R 沒有內建函數，本系統以 ptukey() 依 SPSS 的定義計算（調和平均數樣本數）`
+              ? tx('# {0} homogeneous subsets: R has no built-in function; this system computes them with ptukey() following the SPSS definition (harmonic mean sample size)', m === 'snk' ? 'S-N-K' : 'Duncan')
               : m === 'dunnett'
-                ? `local({ d <- data.frame(y = data[[${q(y)}]], g = factor(data[[${q(g)}]])); summary(multcomp::glht(aov(y ~ g, d), linfct = multcomp::mcp(g = "Dunnett"))) })  # Dunnett（multcomp 以第一組為控制組）`
+                ? tx('local({ d <- data.frame(y = data[[{0}]], g = factor(data[[{1}]])); summary(multcomp::glht(aov(y ~ g, d), linfct = multcomp::mcp(g = "Dunnett"))) })  # Dunnett (multcomp uses the first group as the control group)', q(y), q(g))
                 : m === 'lsd' || m === 'bonferroni'
               ? `pairwise.t.test(data[[${q(y)}]], data[[${q(g)}]], p.adjust.method = "${m === 'lsd' ? 'none' : 'bonferroni'}")  # ${m === 'lsd' ? 'LSD' : 'Bonferroni'}`
               : m === 'scheffe'
@@ -95,76 +96,76 @@ export const ANOVA: AnalysisDef[] = [
         .join('\n');
     },
     explain:
-      '比較三組以上的平均數。F 檢定顯著（p < .05）只表示至少有一組不同，需再用事後比較找出哪幾組之間有差異。LSD 不校正多重比較，最容易顯著；Bonferroni 與 Scheffé 較保守。S-N-K 與 Duncan 以「同質子集」呈現：列在同一欄的組別彼此沒有顯著差異。Dunnett 只比較各組與控制組。',
+      'Compares the means of three or more groups. A significant F test (p < .05) only shows that at least one group differs; use post hoc tests to find which groups differ. LSD does not correct for multiple comparisons and is the most likely to be significant; Bonferroni and Scheffé are more conservative. S-N-K and Duncan are presented as “homogeneous subsets”: groups listed in the same column do not differ significantly from each other. Dunnett only compares each group with the control group.',
   },
   {
     id: 'anova',
-    menu: '變異數分析',
-    title: '多因子變異數分析／共變數分析',
+    menu: 'ANOVA',
+    title: 'Factorial ANOVA / ANCOVA',
     titleEn: 'ANOVA / ANCOVA',
     fn: 'ANOVA',
     phase: 2,
     slots: [
-      { name: 'dep', label: '依變數', multiple: false, ...NUM },
-      { name: 'factors', label: '固定因子', multiple: true, ...FAC },
-      { name: 'covs', label: '共變數（放入即為 ANCOVA）', multiple: true, ...NUM, optional: true },
+      { name: 'dep', label: 'Dependent variable', multiple: false, ...NUM },
+      { name: 'factors', label: 'Fixed factors', multiple: true, ...FAC },
+      { name: 'covs', label: 'Covariates (adding any makes it an ANCOVA)', multiple: true, ...NUM, optional: true },
     ],
     options: [
-      b('interactions', '包含因子間的交互作用', true, '模型'),
+      b('interactions', 'Include interactions between factors', true, 'Model'),
       {
         name: 'ss',
         type: 'choice',
-        label: '平方和類型',
+        label: 'Sum of squares type',
         default: '3',
         choices: [
-          { value: '1', label: '型 I' },
-          { value: '2', label: '型 II' },
-          { value: '3', label: '型 III（與 SPSS 預設相同）' },
+          { value: '1', label: 'Type I' },
+          { value: '2', label: 'Type II' },
+          { value: '3', label: 'Type III (same as the SPSS default)' },
         ],
-        group: '模型',
+        group: 'Model',
       },
-      b('modelTest', '整體模型檢定', false, '模型'),
+      b('modelTest', 'Overall model test', false, 'Model'),
       {
         name: 'effectSize',
         type: 'multi',
-        label: '效果量',
+        label: 'Effect size',
         default: ['partEta'],
         choices: [
           { value: 'eta', label: 'η²' },
-          { value: 'partEta', label: '偏 η²' },
+          { value: 'partEta', label: 'Partial η²' },
           { value: 'omega', label: 'ω²' },
         ],
-        group: '效果量',
+        group: 'Effect size',
       },
-      b('homo', '變異數同質性檢定 Levene', false, '假設檢查'),
-      b('norm', '殘差常態性檢定', false, '假設檢查'),
-      b('qq', '殘差 Q-Q 圖', false, '假設檢查'),
-      b('postHoc', '對每個因子做事後比較', false, '事後比較'),
+      b('homo', 'Homogeneity of variance test (Levene)', false, 'Assumption checks'),
+      b('norm', 'Normality test of residuals', false, 'Assumption checks'),
+      b('qq', 'Q-Q plot of residuals', false, 'Assumption checks'),
+      b('postHoc', 'Post hoc tests for each factor', false, 'Post hoc tests'),
       {
         name: 'postHocCorr',
         type: 'multi',
-        label: '校正方法',
+        label: 'Correction method',
         default: ['tukey'],
         choices: [
-          { value: 'none', label: '不校正' },
+          { value: 'none', label: 'No correction' },
           { value: 'tukey', label: 'Tukey' },
           { value: 'scheffe', label: 'Scheffé' },
           { value: 'bonf', label: 'Bonferroni' },
           { value: 'holm', label: 'Holm' },
         ],
-        group: '事後比較',
+        group: 'Post hoc tests',
         enabledIf: 'postHoc',
       },
-      b('emm', '估計邊際平均數', false, '估計邊際平均數'),
-      b('emmInteraction', '包含因子組合（交互作用）的邊際平均數', false, '估計邊際平均數', 'emm'),
-      b('emmPlots', '邊際平均數圖', true, '估計邊際平均數', 'emm'),
-      b('emmTables', '邊際平均數表', true, '估計邊際平均數', 'emm'),
+      b('emm', 'Estimated marginal means', false, 'Estimated marginal means'),
+      b('emmInteraction', 'Include marginal means for factor combinations (interactions)', false, 'Estimated marginal means', 'emm'),
+      b('emmPlots', 'Marginal means plots', true, 'Estimated marginal means', 'emm'),
+      b('emmTables', 'Marginal means tables', true, 'Estimated marginal means', 'emm'),
     ],
     build(o) {
       const dep = vars(o, 'dep');
       const factors = vars(o, 'factors');
       const covs = vars(o, 'covs');
-      const bad = need(dep.length === 1, '請指定「依變數」') ?? need(factors.length >= 1, '請指定至少一個「固定因子」');
+      const bad = need(dep.length === 1, tx('Specify the “Dependent variable”')) ?? need(factors.length >= 1, tx('Specify at least one “Fixed factor”'));
       if (bad) return bad;
       const roles: Record<string, Role> = { [dep[0]]: 'numeric' };
       factors.forEach((f) => (roles[f] = 'factor'));
@@ -198,76 +199,76 @@ export const ANOVA: AnalysisDef[] = [
       return { kind: 'jmv', req: { fn: covs.length ? 'ancova' : 'ANOVA', args, roles } };
     },
     explain:
-      '同時檢驗多個因子的主要效果與交互作用。交互作用顯著時，主要效果的解釋須保留，應進一步檢視單純主要效果。放入共變數即為共變數分析 (ANCOVA)。',
+      'Tests the main effects and interactions of several factors at once. When an interaction is significant, interpret the main effects with caution and examine the simple main effects. Adding covariates makes it an analysis of covariance (ANCOVA).',
   },
   {
     id: 'anovaRM',
-    menu: '變異數分析',
-    title: '重複量數變異數分析',
+    menu: 'ANOVA',
+    title: 'Repeated Measures ANOVA',
     titleEn: 'Repeated Measures ANOVA',
     fn: 'anovaRM',
     phase: 2,
     slots: [
-      { name: 'rmVars', label: '重複量數（依測量順序放入）', multiple: true, ...NUM, min: 2 },
-      { name: 'bs', label: '受試者間因子', multiple: true, ...FAC, optional: true },
+      { name: 'rmVars', label: 'Repeated measures (add in order of measurement)', multiple: true, ...NUM, min: 2 },
+      { name: 'bs', label: 'Between-subjects factors', multiple: true, ...FAC, optional: true },
     ],
     options: [
-      { name: 'rmLabel', type: 'text', label: '受試者內因子名稱', default: '測量', group: '模型' },
+      { name: 'rmLabel', type: 'text', label: 'Within-subjects factor name', default: 'Measurement', group: 'Model' },
       {
         name: 'effectSize',
         type: 'multi',
-        label: '效果量',
+        label: 'Effect size',
         default: ['partEta'],
         choices: [
           { value: 'eta', label: 'η²' },
-          { value: 'partEta', label: '偏 η²' },
-          { value: 'ges', label: '廣義 η²' },
+          { value: 'partEta', label: 'Partial η²' },
+          { value: 'ges', label: 'Generalized η²' },
           { value: 'omega', label: 'ω²' },
         ],
-        group: '效果量',
+        group: 'Effect size',
       },
-      b('spherTests', 'Mauchly 球形檢定', true, '假設檢查'),
+      b('spherTests', 'Mauchly\'s test of sphericity', true, 'Assumption checks'),
       {
         name: 'spherCorr',
         type: 'multi',
-        label: '球形校正',
+        label: 'Sphericity corrections',
         default: ['none', 'GG', 'HF'],
         choices: [
-          { value: 'none', label: '不校正' },
+          { value: 'none', label: 'No correction' },
           { value: 'GG', label: 'Greenhouse-Geisser' },
           { value: 'HF', label: 'Huynh-Feldt' },
         ],
-        group: '假設檢查',
+        group: 'Assumption checks',
       },
-      b('leveneTest', '變異數同質性檢定 Levene', false, '假設檢查'),
-      b('postHoc', '受試者內因子的事後比較', false, '事後比較'),
+      b('leveneTest', 'Homogeneity of variance test (Levene)', false, 'Assumption checks'),
+      b('postHoc', 'Post hoc tests for the within-subjects factor', false, 'Post hoc tests'),
       {
         name: 'postHocCorr',
         type: 'multi',
-        label: '校正方法',
+        label: 'Correction method',
         default: ['bonf'],
         choices: [
-          { value: 'none', label: '不校正' },
+          { value: 'none', label: 'No correction' },
           { value: 'tukey', label: 'Tukey' },
           { value: 'scheffe', label: 'Scheffé' },
           { value: 'bonf', label: 'Bonferroni' },
           { value: 'holm', label: 'Holm' },
         ],
-        group: '事後比較',
+        group: 'Post hoc tests',
         enabledIf: 'postHoc',
       },
-      b('emm', '估計邊際平均數', false, '估計邊際平均數'),
-      b('emmPlots', '邊際平均數圖', true, '估計邊際平均數', 'emm'),
-      b('emmTables', '邊際平均數表', true, '估計邊際平均數', 'emm'),
-      b('groupSumm', '樣本數摘要', false, '附加統計量'),
+      b('emm', 'Estimated marginal means', false, 'Estimated marginal means'),
+      b('emmPlots', 'Marginal means plots', true, 'Estimated marginal means', 'emm'),
+      b('emmTables', 'Marginal means tables', true, 'Estimated marginal means', 'emm'),
+      b('groupSumm', 'Sample size summary', false, 'Additional statistics'),
     ],
     build(o) {
       const rmVars = vars(o, 'rmVars');
       const bs = vars(o, 'bs');
-      const bad = need(rmVars.length >= 2, '「重複量數」至少需要 2 個變數');
+      const bad = need(rmVars.length >= 2, tx('“Repeated measures” requires at least 2 variables'));
       if (bad) return bad;
       const g = <T,>(k: string, d: T): T => (o.opts[k] as T) ?? d;
-      const label = String(g('rmLabel', '測量')).trim() || '測量';
+      const label = String(g('rmLabel', tx('Measurement'))).trim() || tx('Measurement');
       const roles: Record<string, Role> = {};
       rmVars.forEach((v) => (roles[v] = 'numeric'));
       bs.forEach((v) => (roles[v] = 'factor'));
@@ -307,6 +308,6 @@ export const ANOVA: AnalysisDef[] = [
       return { kind: 'jmv', req: { fn: 'anovaRM', args, roles } };
     },
     explain:
-      '比較同一批受試者在三次以上測量的平均數。Mauchly 檢定顯著（p < .05）表示違反球形假設，應改看 Greenhouse-Geisser 或 Huynh-Feldt 校正後的結果。',
+      'Compares the means of three or more measurements of the same subjects. A significant Mauchly test (p < .05) indicates that the sphericity assumption is violated; use the Greenhouse-Geisser or Huynh-Feldt corrected results instead.',
   },
 ];

@@ -136,7 +136,7 @@ pu_an_km <- function(data, time, status, event = 1, group = NULL, strata = NULL,
       if (isTRUE(ciPlot)) pl <- pl + gg$geom_step(gg$aes(y = lo), colour = "grey60", linewidth = 0.3) + gg$geom_step(gg$aes(y = hi), colour = "grey60", linewidth = 0.3)
       pl <- pl + gg$geom_step(colour = "black", linewidth = 0.7)
       if (isTRUE(censorMarks)) pl <- pl + gg$geom_point(data = curve[curve$cens > 0, , drop = FALSE], shape = 3, size = 2, colour = "black")
-      pl <- pl + gg$scale_y_continuous(limits = c(0, 1)) + gg$labs(x = pu_label(time), y = "累積存活機率", linetype = if (has_g) pu_label(group) else NULL) + pu_theme() +
+      pl <- pl + gg$scale_y_continuous(limits = c(0, 1)) + gg$labs(x = pu_label(time), y = pu_tx("Cumulative survival probability"), linetype = if (has_g) pu_label(group) else NULL) + pu_theme() +
         gg$theme(legend.key.width = grid::unit(32, "pt"))
       if (k == 1) pl <- pl + gg$theme(legend.position = "none")
       print(pl)
@@ -268,7 +268,7 @@ pu_an_cox <- function(data, time, status, event = 1, covs = character(0), factor
     curve$g <- factor(curve$g, levels = unique(curve$g))
     img <- pu_plot("coxPlot", "Survival Function at Mean of Covariates", 520, 380, function() {
       pl <- gg$ggplot(curve, gg$aes(x = time, y = surv, linetype = g)) + gg$geom_step(colour = "black", linewidth = 0.7) +
-        gg$scale_y_continuous(limits = c(0, 1)) + gg$labs(x = pu_label(time), y = "累積存活機率", linetype = if (has_s) pu_label(strata) else NULL) + pu_theme() +
+        gg$scale_y_continuous(limits = c(0, 1)) + gg$labs(x = pu_label(time), y = pu_tx("Cumulative survival probability"), linetype = if (has_s) pu_label(strata) else NULL) + pu_theme() +
         gg$theme(legend.key.width = grid::unit(32, "pt"))
       if (nlevels(curve$g) == 1) pl <- pl + gg$theme(legend.position = "none")
       print(pl)

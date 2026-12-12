@@ -2,6 +2,7 @@
 import { ANALYSIS_BY_ID, build } from '../analyses/defs';
 import type { BlockScope, Store } from '../data/store';
 import { parseSyntax, type Action, type VarInfo } from './spss';
+import { tx } from '../i18n';
 
 export interface SyntaxMessage {
   line: number;
@@ -64,7 +65,7 @@ function transform(store: Store, actions: Action[], mask: boolean[] | null, sub:
       if (a.index) toVals = store.numValues(sub(a.index.to));
       for (let k = 0; ; k++) {
         if (limit !== null && k >= limit) break;
-        if (k >= 100000) return 'LOOP 執行超過 100,000 次，已中止';
+        if (k >= 100000) return tx('LOOP ran more than 100,000 times and was stopped');
         let s = sub;
         if (a.index) {
           const v = a.index.from + k * a.index.by;
@@ -88,10 +89,10 @@ function transform(store: Store, actions: Action[], mask: boolean[] | null, sub:
         }
       }
     } else if (a.t === 'break') {
-      if (!loopActive) return 'BREAK 只能用在 LOOP 裡';
+      if (!loopActive) return tx('BREAK can only be used inside LOOP');
       for (let i = 0; i < n; i++) if (on(i)) loopActive[i] = false;
       if (mask) for (let i = 0; i < n; i++) mask[i] = false;
-    } else return 'DO IF 與 LOOP 裡只支援 COMPUTE、IF、DO IF、LOOP 與 BREAK';
+    } else return tx('Only COMPUTE, IF, DO IF, LOOP and BREAK are supported inside DO IF and LOOP');
   }
   return null;
 }
@@ -109,7 +110,7 @@ const sameScope = (a: BlockScope, b: BlockScope) => JSON.stringify([a.split, a.s
 async function apply(store: Store, a: Action, st: RunState, notes: string[], line: number, head: string): Promise<string | null> {
   const id = (name: string) => store.varByName(name)!.id;
   if (st.temp && !['analysis', 'split', 'weight', 'filter', 'temporary', 'text', 'noop'].includes(a.t)) {
-    return 'TEMPORARY 之後、下一個分析之前，只支援 SELECT IF、FILTER、SPLIT FILE 與 WEIGHT';
+    return tx('Between TEMPORARY and the next analysis, only SELECT IF, FILTER, SPLIT FILE and WEIGHT are supported');
   }
   switch (a.t) {
     case 'analysis': {
@@ -132,7 +133,7 @@ async function apply(store: Store, a: Action, st: RunState, notes: string[], lin
     case 'split':
       if (st.temp) {
         st.temp = { ...st.temp, split: a.vars.map(id), splitMode: a.vars.length ? a.mode : 'separate' };
-        return a.vars.length > 3 ? '分組變數最多 3 個' : null;
+        return a.vars.length > 3 ? tx('At most 3 grouping variables are allowed') : null;
       }
       return store.setSplit(a.vars.map(id), a.mode);
     case 'weight':
@@ -161,7 +162,7 @@ async function apply(store: Store, a: Action, st: RunState, notes: string[], lin
       return null;
     case 'compute': {
       const old = store.varByName(a.name);
-      if (old && st.analyses) notes.push(`「${a.name}」原本的值已被取代：前面的結果若用到這個變數，會以新的值重算（SPSS 則是以當時的值計算）`);
+      if (old && st.analyses) notes.push(tx('The original values of “{0}” have been replaced: earlier results that use this variable are recalculated with the new values (SPSS uses the values at that point)', a.name));
       // IF 指令：條件成立的觀察值才指定新值，其餘保留原值（新變數則為遺漏值）；一次性套用
       if (a.cond !== undefined) return store.computeWhere(a.name, a.expr, a.cond);
       // 算式用到目標變數自己（例如 COMPUTE x = x + 1）：先算出數值再覆蓋，避免自我參照的規則
@@ -179,14 +180,14 @@ async function apply(store: Store, a: Action, st: RunState, notes: string[], lin
     case 'recode': {
       for (let i = 0; i < a.sources.length; i++) {
         const src = store.varByName(a.sources[i])!;
-        if (!a.into.length && st.analyses) notes.push(`「${src.name}」已重新編碼：前面的結果若用到這個變數，會以新的值重算（SPSS 則是以當時的值計算）`);
+        if (!a.into.length && st.analyses) notes.push(tx('“{0}” has been recoded: earlier results that use this variable are recalculated with the new values (SPSS uses the values at that point)', src.name));
         const err = a.into.length ? store.setTransformVariable(store.varByName(a.into[i])?.id ?? null, a.into[i], { kind: 'recode', source: src.id, rules: a.rules }) : store.recodeInPlace(src.id, a.rules);
         if (err) return err;
       }
       return null;
     }
     case 'aggregate': {
-      if (a.mode === 'replace' && st.analyses) notes.push('資料已被聚合結果取代：前面的結果會以新的資料重算，用到的變數若已不存在會顯示錯誤');
+      if (a.mode === 'replace' && st.analyses) notes.push(tx('The data have been replaced by the aggregated result: earlier results are recalculated with the new data and show an error if a variable they use no longer exists'));
       return store.aggregate({ op: 'aggregate', by: a.by, aggs: a.aggs, count: a.count, mode: a.mode });
     }
     case 'tolong': {
@@ -211,7 +212,7 @@ async function apply(store: Store, a: Action, st: RunState, notes: string[], lin
         }
         (varies ? values : keep).push(v.name);
       }
-      if (!values.length) return '沒有任何變數在同一個識別值內有不同的值，不需要轉成寬格式';
+      if (!values.length) return tx('No variable varies within the same ID value, so there is no need to restructure to wide format');
       return store.restructure({ op: 'towide', id: a.id, index: a.index, values, keep });
     }
     case 'transpose':
@@ -225,23 +226,23 @@ async function apply(store: Store, a: Action, st: RunState, notes: string[], lin
 }
 
 const DONE: Record<Action['t'], string> = {
-  analysis: '已加入結果',
-  split: '已設定分割檔案',
-  weight: '已設定加權',
-  filter: '已設定篩選',
-  sort: '已排序',
-  compute: '已計算變數',
-  recode: '已重新編碼',
-  text: '已加入文字',
-  doif: '已執行 DO IF',
-  loop: '已執行 LOOP',
-  break: '已略過',
-  temporary: '以下的設定只用於下一個分析',
-  aggregate: '已聚合',
-  tolong: '已重新架構（變數轉成觀察值）',
-  towide: '已重新架構（觀察值轉成變數）',
-  transpose: '已轉置',
-  noop: '已略過（本系統不需要這個指令）',
+  analysis: 'Added to results',
+  split: 'Split file set',
+  weight: 'Weighting set',
+  filter: 'Filter set',
+  sort: 'Sorted',
+  compute: 'Variable computed',
+  recode: 'Recoded',
+  text: 'Text added',
+  doif: 'DO IF executed',
+  loop: 'LOOP executed',
+  break: 'Skipped',
+  temporary: 'The following settings apply only to the next analysis',
+  aggregate: 'Aggregated',
+  tolong: 'Restructured (variables to cases)',
+  towide: 'Restructured (cases to variables)',
+  transpose: 'Transposed',
+  noop: 'Skipped (this app does not need this command)',
 };
 
 /** 依序執行語法；某個指令失敗時繼續執行後面的指令，並回報每個指令的結果 */
@@ -270,7 +271,7 @@ export async function runSyntax(src: string, store: Store): Promise<SyntaxMessag
     }
     // TEMPORARY 的設定只用於緊接著的那一個程序
     if (hadTemp && c.actions.some((a) => a.t === 'analysis')) st.temp = null;
-    if (!failed) out.push({ line: c.line, head: c.head, kind: 'ok', text: DONE[c.actions[0]?.t ?? 'noop'] + (c.actions.length > 1 ? `（${c.actions.length} 項）` : '') });
+    if (!failed) out.push({ line: c.line, head: c.head, kind: 'ok', text: tx(DONE[c.actions[0]?.t ?? 'noop']) + (c.actions.length > 1 ? tx(' ({0} actions)', c.actions.length) : '') });
     for (const n of new Set(c.notes)) out.push({ line: c.line, head: c.head, kind: 'note', text: n });
   }
   // 與最後的設定相同的結果改為跟隨全域設定；不同的則把當時的設定固定在結果上（SPSS 逐段生效的行為）
@@ -278,8 +279,8 @@ export async function runSyntax(src: string, store: Store): Promise<SyntaxMessag
   for (const b of st.created) {
     if (!store.block(b.id)) continue;
     if (sameScope(b.scope, final)) store.setBlockScope(b.id, null, false);
-    else out.push({ line: b.line, head: b.head, kind: 'note', text: `這個結果固定採用執行到這一行時的設定（${store.describeScope(b.scope)}），不隨之後的設定改變；可在結果卡片上解除` });
+    else out.push({ line: b.line, head: b.head, kind: 'note', text: tx('This result is pinned to the settings in effect when this line ran ({0}) and does not follow later changes; you can unpin it on the result card', store.describeScope(b.scope)) });
   }
-  if (!out.length) out.push({ line: 1, head: '', kind: 'error', text: '沒有可執行的指令。每個指令請以句點結尾。' });
+  if (!out.length) out.push({ line: 1, head: '', kind: 'error', text: tx('No commands to run. End each command with a period.') });
   return out;
 }

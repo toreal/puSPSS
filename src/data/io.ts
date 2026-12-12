@@ -4,6 +4,7 @@ import type { SavData } from '../engine/types';
 import { MAX_ROWS, MAX_VARS, inferColumn, newId, uniqueName, type CellValue, type Dataset, type Measure, type VarType, type Variable } from './model';
 import { readSavMeasures } from './sav';
 import { DEFAULT_SETTINGS, type Block, type FilterState, type Settings } from './store';
+import { tx } from '../i18n';
 
 // ---- 文字檔 ---------------------------------------------------------------
 
@@ -64,11 +65,11 @@ export function buildDataset(
   let ncol = rows.reduce((m, r) => Math.max(m, r.length), 0);
   let body = header ? rows.slice(1) : rows;
   if (body.length > MAX_ROWS) {
-    warnings.push(`檔案有 ${body.length.toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列，只匯入前 ${MAX_ROWS.toLocaleString()} 列。`);
+    warnings.push(tx('The file has {0} rows, more than the limit of {1} rows; only the first {2} rows were imported.', body.length.toLocaleString(), MAX_ROWS.toLocaleString(), MAX_ROWS.toLocaleString()));
     body = body.slice(0, MAX_ROWS);
   }
   if (ncol > MAX_VARS) {
-    warnings.push(`檔案有 ${ncol} 欄，超過上限 ${MAX_VARS} 個變數，只匯入前 ${MAX_VARS} 欄。`);
+    warnings.push(tx('The file has {0} columns, more than the limit of {1} variables; only the first {2} columns were imported.', ncol, MAX_VARS, MAX_VARS));
     ncol = MAX_VARS;
   }
   const vars: Variable[] = [];
@@ -149,7 +150,7 @@ export async function toXlsx(ds: Dataset): Promise<Uint8Array> {
   const XLSX = await import('xlsx');
   const ws = XLSX.utils.aoa_to_sheet(datasetToRows(ds));
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, '資料');
+  XLSX.utils.book_append_sheet(wb, ws, tx('Data'));
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
 }
 
@@ -176,11 +177,11 @@ export function datasetFromSav(sav: SavData, bytes?: Uint8Array): BuildResult {
   }
   let list = sav.vars;
   if (list.length > MAX_VARS) {
-    warnings.push(`檔案有 ${list.length} 個變數，超過上限 ${MAX_VARS} 個，只匯入前 ${MAX_VARS} 個。`);
+    warnings.push(tx('The file has {0} variables, more than the limit of {1}; only the first {2} were imported.', list.length, MAX_VARS, MAX_VARS));
     list = list.slice(0, MAX_VARS);
   }
   const nrow = Math.min(sav.n, MAX_ROWS);
-  if (sav.n > MAX_ROWS) warnings.push(`檔案有 ${sav.n.toLocaleString()} 列，超過上限 ${MAX_ROWS.toLocaleString()} 列，只匯入前 ${MAX_ROWS.toLocaleString()} 列。`);
+  if (sav.n > MAX_ROWS) warnings.push(tx('The file has {0} rows, more than the limit of {1} rows; only the first {2} rows were imported.', sav.n.toLocaleString(), MAX_ROWS.toLocaleString(), MAX_ROWS.toLocaleString()));
   const vars: Variable[] = [];
   const cols: Record<string, CellValue[]> = {};
   for (const sv of list) {
@@ -245,10 +246,10 @@ export function serializeProject(p: { ds: Dataset; filter: FilterState; blocks: 
 
 /** 版本遷移：新版程式必須能開啟舊版專案檔。新增版本時在這裡逐版升級。 */
 function migrate(raw: Record<string, unknown>): ProjectFile {
-  if (raw.format !== PROJECT_FORMAT) throw new Error('這不是本系統的專案檔');
+  if (raw.format !== PROJECT_FORMAT) throw new Error(tx('This is not a project file of this application'));
   const version = Number(raw.version);
-  if (!Number.isInteger(version) || version < 1) throw new Error('專案檔的版本資訊不正確');
-  if (version > PROJECT_VERSION) throw new Error(`這個專案檔是由較新版的程式儲存的（格式版本 ${version}），請更新程式後再開啟。`);
+  if (!Number.isInteger(version) || version < 1) throw new Error(tx('The project file has invalid version information'));
+  if (version > PROJECT_VERSION) throw new Error(tx('This project file was saved by a newer version of the application (format version {0}); update the application and open it again.', version));
   const f = raw as unknown as ProjectFile;
   if (version < 2) {
     // 格式版本 2：Cox 迴歸類別共變數的參照組預設改為最後一組（與 SPSS 相同）。
@@ -273,10 +274,10 @@ export function projectNotices(text: string): string[] {
   const ids = new Set((raw.blocks ?? []).filter((b) => b.kind === 'analysis').map((b) => b.defId));
   const out: string[] = [];
   if (version < 2) {
-    if (ids.has('mixed')) out.push('線性混合模型：類別變數的參數估計改以最後一組為參照（與 SPSS 相同），AIC、BIC 改採 SPSS 的定義');
-    if (ids.has('survKM')) out.push('Kaplan-Meier：中位數改採 SPSS 的定義（累積存活機率第一次降到 0.5 以下的時間），並改列標準誤與以標準誤計算的信賴區間');
-    if (ids.has('survCox')) out.push('Cox 迴歸：新分析的參照組預設為最後一組；這個檔案裡原有的 Cox 迴歸已保留為第一組，數字不變');
-    if (ids.has('contTablesPaired')) out.push('McNemar 檢定：多列出精確檢定的 p 值');
+    if (ids.has('mixed')) out.push(tx('Linear mixed model: parameter estimates for categorical variables now use the last group as the reference (as in SPSS), and AIC and BIC now follow the SPSS definitions'));
+    if (ids.has('survKM')) out.push(tx('Kaplan-Meier: the median now follows the SPSS definition (the first time the cumulative survival probability drops to 0.5 or below), and the standard error and a confidence interval based on it are now reported'));
+    if (ids.has('survCox')) out.push(tx('Cox regression: the reference group of new analyses defaults to the last group; the existing Cox regressions in this file keep the first group, so their numbers are unchanged'));
+    if (ids.has('contTablesPaired')) out.push(tx('McNemar test: the exact-test p value is now also reported'));
   }
   return out;
 }
@@ -286,10 +287,10 @@ export function parseProject(text: string): { ds: Dataset; filter: FilterState; 
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error('專案檔已損毀，無法讀取');
+    throw new Error(tx('The project file is corrupt and cannot be read'));
   }
   const f = migrate(raw);
-  if (!f.dataset || !Array.isArray(f.dataset.vars)) throw new Error('專案檔缺少資料');
+  if (!f.dataset || !Array.isArray(f.dataset.vars)) throw new Error(tx('The project file contains no data'));
   return {
     ds: f.dataset,
     filter: f.filter ?? { expr: '', enabled: false },

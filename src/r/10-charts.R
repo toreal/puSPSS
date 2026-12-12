@@ -46,12 +46,13 @@ pu_chart <- function(spec_json) {
     else if (kind %in% c("barx", "line", "area")) { roles[[sp$x]] <- "factor"; if (has("y")) roles[[sp$y]] <- "numeric" }
     else if (kind == "pie") { roles[[sp$x]] <- "factor" }
     else if (kind == "scatmat") { for (v in unlist(sp$vars)) roles[[v]] <- "numeric" }
+    else if (kind == "scatter3d") { roles[[sp$x]] <- "numeric"; roles[[sp$y]] <- "numeric"; roles[[sp$z]] <- "numeric"; if (has("group")) roles[[sp$group]] <- "factor" }
     else stop("PU_BADCHART")
     if (kind %in% c("hist", "scatter", "barx", "line", "area") && has("group")) roles[[sp$group]] <- "factor"
     if (has("panel") && kind != "scatmat") roles[[sp$panel]] <- "factor"
     stat <- if (is.null(sp$stat) || !nzchar(sp$stat)) "count" else sp$stat
     if (kind %in% c("barx", "line", "area") && !(stat %in% c("count", "percent")) && !has("y")) stop("PU_CHARTNEEDY")
-    STAT_LABEL <- c(count = "次數", percent = "百分比 (%)", mean = "平均數", median = "中位數", sum = "總和")
+    STAT_LABEL <- c(count = pu_tx("Count"), percent = pu_tx("Percent (%)"), mean = pu_tx("Mean"), median = pu_tx("Median"), sum = pu_tx("Sum"))
     SHAPES <- c(1, 16, 2, 17, 0, 15, 5, 4)
     draw <- function(df) {
     names_in <- names(df)
@@ -71,6 +72,34 @@ pu_chart <- function(spec_json) {
       })
       if (is.null(img)) stop("PU_FEWDATA")
       return(list(n = nrow(d), items = list(img)))
+    }
+    if (kind == "scatter3d") {
+      # 3D 散佈圖由前端（three.js）繪製：這裡只挑出有效的觀察值，並計算迴歸平面 z = b0 + b1 x + b2 y
+      keep <- stats::complete.cases(d)
+      rows <- .pu$cur_rows[keep]
+      d <- d[keep, , drop = FALSE]
+      if (nrow(d) < 3) stop("PU_FEWDATA")
+      if (nrow(d) > 50000) stop("PU_3DBIG")
+      x <- d[[col(sp$x)]]; y <- d[[col(sp$y)]]; z <- d[[col(sp$z)]]
+      plane <- NULL
+      if (isTRUE(sp$plane)) {
+        fit <- tryCatch(stats::lm(z ~ x + y), error = function(e) NULL)
+        cf <- if (is.null(fit)) NULL else unname(stats::coef(fit))
+        if (!is.null(cf) && length(cf) == 3 && all(is.finite(cf))) plane <- list(b0 = cf[1], b1 = cf[2], b2 = cf[3], r2 = summary(fit)$r.squared)
+      }
+      lab <- function(k, v) if (has(k)) sp[[k]] else pu_label(v)
+      item <- list(type = "plot3d", name = "chart", title = if (has("title")) sp$title else "",
+                   x = I(x), y = I(y), z = I(z), rows = I(rows),
+                   labels = list(x = lab("xlab", sp$x), y = lab("ylab", sp$y), z = lab("zlab", sp$z)),
+                   plane = plane, drop = isTRUE(sp$drop), size = if (is.numeric(sp$size)) sp$size else 1,
+                   width = if (is.null(sp$width)) 520 else sp$width, height = if (is.null(sp$height)) 420 else sp$height)
+      if (has("group")) {
+        g <- d[[col(sp$group)]]
+        item$g <- I(as.integer(g) - 1L)
+        item$levels <- I(levels(g))
+        item$labels$group <- pu_label(sp$group)
+      }
+      return(list(n = nrow(d), items = list(item)))
     }
     if (kind %in% c("barx", "line", "area", "pie")) {
       xc <- col(sp$x)
@@ -121,7 +150,7 @@ pu_chart <- function(spec_json) {
           p <- gg$ggplot(s, gg$aes(x = x, y = val, fill = g)) +
             gg$geom_col(position = if (pos == "dodge") gg$position_dodge(width = 0.8) else pos, colour = LINE, linewidth = 0.3, width = if (pos == "dodge") 0.75 else 0.7) +
             fill_scale(pu_label(sp$group))
-          if (pos == "fill") ylab <- "比例"
+          if (pos == "fill") ylab <- pu_tx("Proportion")
         } else {
           p <- gg$ggplot(s, gg$aes(x = x, y = val)) + gg$geom_col(fill = FILL, colour = LINE, linewidth = 0.3, width = 0.7)
         }
@@ -162,10 +191,10 @@ pu_chart <- function(spec_json) {
       if (isTRUE(sp$density)) {
         p <- p + gg$geom_histogram(gg$aes(y = after_stat(density)), bins = bins, fill = FILL, colour = LINE, linewidth = 0.3) +
           gg$geom_density(colour = "black", linewidth = 0.8)
-        ylab <- "密度"
+        ylab <- pu_tx("Density")
       } else {
         p <- p + gg$geom_histogram(bins = bins, fill = FILL, colour = LINE, linewidth = 0.3)
-        ylab <- "次數"
+        ylab <- pu_tx("Count")
       }
       if (isTRUE(sp$normal) && isTRUE(sp$density)) {
         p <- p + gg$stat_function(fun = stats::dnorm, args = list(mean = mean(x), sd = stats::sd(x)), colour = "black", linetype = "dashed", linewidth = 0.7)
@@ -179,12 +208,12 @@ pu_chart <- function(spec_json) {
         p <- gg$ggplot(d, gg$aes(x = .data[[col(sp$x)]])) +
           gg$geom_bar(gg$aes(y = after_stat(count / sum(count) * 100)), fill = FILL, colour = LINE, linewidth = 0.3, width = 0.7)
         if (isTRUE(st$labels)) p <- p + gg$geom_text(stat = "count", gg$aes(y = after_stat(count / sum(count) * 100), label = after_stat(sprintf("%.1f%%", count / sum(count) * 100))), vjust = if (flip) 0.5 else -0.5, hjust = if (flip) -0.2 else 0.5, size = 3.4)
-        ylab <- "百分比 (%)"
+        ylab <- pu_tx("Percent (%)")
       } else {
         p <- gg$ggplot(d, gg$aes(x = .data[[col(sp$x)]])) +
           gg$geom_bar(fill = FILL, colour = LINE, linewidth = 0.3, width = 0.7)
         if (isTRUE(st$labels)) p <- p + gg$geom_text(stat = "count", gg$aes(label = after_stat(count)), vjust = if (flip) 0.5 else -0.5, hjust = if (flip) -0.2 else 0.5, size = 3.4)
-        ylab <- "次數"
+        ylab <- pu_tx("Count")
       }
       xlab <- pu_label(sp$x)
     } else if (kind == "box") {
@@ -230,12 +259,12 @@ pu_chart <- function(spec_json) {
       if (!identical(sp$error, "none")) p <- p + gg$geom_errorbar(gg$aes(ymin = lo, ymax = hi), width = 0.12, colour = LINE)
       p <- p + gg$geom_point(size = 3, shape = 21, fill = "white", colour = "black")
       xlab <- pu_label(sp$group)
-      ylab <- paste0(pu_label(sp$y), if (identical(sp$error, "se")) "（平均數 ± 標準誤）" else if (identical(sp$error, "none")) "（平均數）" else "（平均數與 95% 信賴區間）")
+      ylab <- paste0(pu_label(sp$y), if (identical(sp$error, "se")) pu_tx(" (mean ± SE)") else if (identical(sp$error, "none")) pu_tx(" (mean)") else pu_tx(" (mean and 95% CI)"))
     } else if (kind == "qq") {
       x <- d[[col(sp$x)]]; d <- d[!is.na(x), , drop = FALSE]
       if (nrow(d) < 3) stop("PU_FEWDATA")
       p <- gg$ggplot(d, gg$aes(sample = .data[[col(sp$x)]])) + gg$stat_qq(shape = 1, size = 2, colour = LINE) + gg$stat_qq_line(colour = "black")
-      xlab <- "理論分位數"; ylab <- pu_label(sp$x)
+      xlab <- pu_tx("Theoretical quantiles"); ylab <- pu_label(sp$x)
     }
     if (has("xlab")) xlab <- sp$xlab
     if (has("ylab")) ylab <- sp$ylab

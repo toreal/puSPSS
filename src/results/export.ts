@@ -4,7 +4,9 @@ import type { Block, Settings } from '../data/store';
 import type { RItem } from '../engine/types';
 import { imageCaption, tableToHtml, toDisplay } from './format';
 import { tr } from './i18n';
+import { plot3dPng } from '../plot3d/registry';
 import { blobToDataUrl, fixSvg, svgToPng } from './svg';
+import { enTitle, tx } from '../i18n';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -20,10 +22,15 @@ async function itemsHtml(items: RItem[], st: Settings, labels: Record<string, st
       const title = cap ? `<p style="font-style:italic;margin:8pt 0 2pt;">${esc(cap)}</p>` : '';
       if (png) {
         const url = await blobToDataUrl(await svgToPng(it.svg, it.width, it.height));
-        out.push(`${title}<p><img src="${url}" width="${it.width}" height="${it.height}" alt="${esc(it.title || '圖表')}"></p>`);
+        out.push(`${title}<p><img src="${url}" width="${it.width}" height="${it.height}" alt="${esc(it.title || tx('Plots'))}"></p>`);
       } else {
         out.push(`${title}<div>${fixSvg(it.svg).replace(/<\?xml[^>]*\?>/, '')}</div>`);
       }
+    } else if (it.type === 'plot3d') {
+      // 3D 圖只能匯出成目前視角的靜態圖片
+      const title = it.title ? `<p style="font-style:italic;margin:8pt 0 2pt;">${esc(it.title)}</p>` : '';
+      const url = await blobToDataUrl(await plot3dPng(it));
+      out.push(`${title}<p><img src="${url}" width="${it.width}" height="${it.height}" alt="${esc(it.title || tx('Plots'))}"></p>`);
     } else if (it.type === 'text') out.push(`<pre style="font-family:Consolas,monospace;font-size:10pt;">${esc(it.content)}</pre>`);
   }
   return out.join('\n');
@@ -38,9 +45,9 @@ export async function reportHtml(blocks: Block[], st: Settings, labels: Record<s
     }
     const def = ANALYSIS_BY_ID[b.defId];
     if (!def || !b.result) continue;
-    parts.push(`<h2 style="font-size:14pt;margin:18pt 0 6pt;">${esc(def.title)} <span style="font-weight:normal;color:#555;font-size:11pt;">${esc(def.titleEn)}</span></h2>`);
+    parts.push(`<h2 style="font-size:14pt;margin:18pt 0 6pt;">${esc(tx(def.title))} <span style="font-weight:normal;color:#555;font-size:11pt;">${esc(enTitle(def))}</span></h2>`);
     if (!b.result.ok) {
-      parts.push(`<p style="color:#a00;">${esc(b.error?.message ?? '分析無法完成')}</p>`);
+      parts.push(`<p style="color:#a00;">${esc(b.error?.message ?? tx('The analysis could not be completed'))}</p>`);
       continue;
     }
     parts.push(await itemsHtml(b.result.items, st, labels, mode === 'word', 3, b.captions));

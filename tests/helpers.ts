@@ -1,5 +1,5 @@
 import { classData, rng, type SampleVar } from '../src/data/sample';
-import type { EngineVarMeta, RItem, RTable, RunResult, SyncPayload } from '../src/engine/types';
+import type { EngineVarMeta, RItem, RPlot3D, RTable, RunResult, SyncPayload } from '../src/engine/types';
 
 export function tables(items: RItem[]): RTable[] {
   const out: RTable[] = [];
@@ -15,6 +15,16 @@ export function images(items: RItem[]): string[] {
   for (const it of items) {
     if (it.type === 'image') out.push(it.svg);
     else if (it.type === 'group') out.push(...images(it.items));
+  }
+  return out;
+}
+
+/** 3D 散佈圖（由前端繪製的互動圖表） */
+export function plots3d(items: RItem[]): RPlot3D[] {
+  const out: RPlot3D[] = [];
+  for (const it of items) {
+    if (it.type === 'plot3d') out.push(it);
+    else if (it.type === 'group') out.push(...plots3d(it.items));
   }
   return out;
 }

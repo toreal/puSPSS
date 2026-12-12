@@ -57,6 +57,9 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, Menlo, Cons
 .menu-list .has-sub:hover > .sub, .menu-list .has-sub:focus-within > .sub { display: block; }
 .menu-list .sep { height: 1px; background: var(--line-soft); margin: 4px 0; }
 .file-name { font-size: 13px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.lang-switch { display: flex; align-items: center; gap: 4px; flex: none; font-size: 13px; }
+.lang-switch select { background: #24364f; color: #fff; border: 1px solid #3d5373; border-radius: 4px; padding: 2px 4px; font-size: 13px; max-width: 150px; }
+.lang-switch select:focus-visible { outline: 2px solid #8fb8ff; outline-offset: 1px; }
 
 .main { flex: 1; display: flex; min-height: 0; }
 .left, .right { min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
@@ -210,6 +213,20 @@ table.apa tbody tr:last-child td { border-bottom: 2px solid #000; }
 .rtable figcaption { font-size: 12.5px; color: #333; padding: 4px 10px 0; max-width: 640px; white-space: normal; }
 .rimage figcaption { font-style: italic; font-size: 13.5px; }
 .rimage img { display: block; max-width: 100%; height: auto; }
+.r3d-stage { position: relative; max-width: none; }
+.r3d-stage canvas { display: block; border: 1px solid var(--line-soft); border-radius: 4px; background: #fff; cursor: grab; touch-action: none; }
+.r3d-stage canvas:active { cursor: grabbing; }
+.r3d-stage canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.r3d-bar { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 12.5px; }
+.r3d-bar button { font-size: 12px; padding: 2px 8px; min-width: 30px; }
+.r3d-bar .check { margin-left: 6px; display: inline-flex; align-items: center; gap: 4px; }
+.r3d-legend { position: absolute; top: 34px; right: 8px; margin: 0; padding: 4px 8px; list-style: none; font-size: 12px; background: rgba(255, 255, 255, 0.85); border-radius: 4px; pointer-events: none; }
+.r3d-legend .head { font-weight: 700; }
+.r3d-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.r3d-loading { position: absolute; inset: 30px 0 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+.r3d-tip { position: fixed; z-index: 50; display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; font-size: 12px; background: #18263a; color: #fff; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+.r3d-note { margin: 6px 0 0; font-size: 12.5px; color: #333; }
+.r3d-hint { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 .rsyntax { margin-top: 12px; background: #f6f7f9; border: 1px solid var(--line-soft); border-radius: 6px; padding: 6px 10px; cursor: default; }
 .rsyntax pre { margin: 0; font-size: 12px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .rcard.text { cursor: default; padding: 10px 14px; }

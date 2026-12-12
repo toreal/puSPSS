@@ -5,7 +5,9 @@ import type { Block, Settings } from '../data/store';
 import type { RItem } from '../engine/types';
 import { imageCaption, plainText, toDisplay, type DisplayTable } from './format';
 import { tr } from './i18n';
+import { plot3dPng } from '../plot3d/registry';
 import { svgToPng } from './svg';
+import { enTitle, tx } from '../i18n';
 
 type Docx = typeof import('docx');
 type Child = InstanceType<Docx['Paragraph']> | InstanceType<Docx['Table']>;
@@ -72,6 +74,11 @@ async function itemNodes(D: Docx, items: RItem[], st: Settings, labels: Record<s
       // 頁面可用寬度約 6 吋（432 pt）；超過時等比例縮小
       const k = Math.min(1, 560 / it.width);
       out.push(new D.Paragraph({ children: [new D.ImageRun({ type: 'png', data: png, transformation: { width: Math.round(it.width * k), height: Math.round(it.height * k) } })] }));
+    } else if (it.type === 'plot3d') {
+      if (it.title) out.push(new D.Paragraph({ spacing: { before: 200, after: 40 }, children: [new D.TextRun({ text: it.title, italics: true, font: FONT, size: SIZE })] }));
+      const png = new Uint8Array(await (await plot3dPng(it)).arrayBuffer());
+      const k = Math.min(1, 560 / it.width);
+      out.push(new D.Paragraph({ children: [new D.ImageRun({ type: 'png', data: png, transformation: { width: Math.round(it.width * k), height: Math.round(it.height * k) } })] }));
     } else if (it.type === 'text') {
       for (const line of it.content.split('\n')) out.push(new D.Paragraph({ children: [new D.TextRun({ text: line, font: 'Consolas', size: 20 })] }));
     }
@@ -96,11 +103,11 @@ export async function reportDocx(blocks: Block[], st: Settings, labels: Record<s
     children.push(
       new D.Paragraph({
         spacing: { before: 360, after: 120 },
-        children: [new D.TextRun({ text: def.title, bold: true, font: FONT, size: 28 }), new D.TextRun({ text: `  ${def.titleEn}`, font: FONT, size: SIZE, color: '555555' })],
+        children: [new D.TextRun({ text: tx(def.title), bold: true, font: FONT, size: 28 }), new D.TextRun({ text: `  ${enTitle(def)}`, font: FONT, size: SIZE, color: '555555' })],
       }),
     );
     if (!b.result.ok) {
-      children.push(new D.Paragraph({ children: [new D.TextRun({ text: b.error?.message ?? '分析無法完成', color: 'AA0000', font: FONT, size: SIZE })] }));
+      children.push(new D.Paragraph({ children: [new D.TextRun({ text: b.error?.message ?? tx('The analysis could not be completed'), color: 'AA0000', font: FONT, size: SIZE })] }));
       continue;
     }
     children.push(...(await itemNodes(D, b.result.items, st, labels, b.captions)));

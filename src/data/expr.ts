@@ -1,3 +1,4 @@
+import { tx } from '../i18n';
 // 計算變數與篩選條件用的算式：四則運算、括號、比較、邏輯運算與常用函數。
 // 這是逐列的資料轉換，不是統計分析；統計計算一律在 R 進行。
 
@@ -29,14 +30,14 @@ function tokenize(src: string): Tok[] {
     if (c === '"' || c === "'" || c === '「') {
       const close = c === '「' ? '」' : c;
       const j = src.indexOf(close, i + 1);
-      if (j < 0) throw new ExprError('字串缺少結尾的引號');
+      if (j < 0) throw new ExprError(tx('String is missing its closing quote'));
       out.push({ t: 'str', v: src.slice(i + 1, j) });
       i = j + 1;
       continue;
     }
     if (c === '`') {
       const j = src.indexOf('`', i + 1);
-      if (j < 0) throw new ExprError('變數名稱缺少結尾的 `');
+      if (j < 0) throw new ExprError(tx('Variable name is missing its closing `'));
       out.push({ t: 'id', v: src.slice(i + 1, j) });
       i = j + 1;
       continue;
@@ -55,7 +56,7 @@ function tokenize(src: string): Tok[] {
       continue;
     }
     const m = src.slice(i).match(/^[\p{L}_][\p{L}\p{N}_.]*/u);
-    if (!m) throw new ExprError(`無法辨識的字元「${c}」`);
+    if (!m) throw new ExprError(tx('Unrecognized character “{0}”', c));
     out.push({ t: 'id', v: m[0] });
     i += m[0].length;
   }
@@ -93,27 +94,27 @@ const unary = (f: (x: number) => number): Fn => (a) => {
 
 /** 函數表：[實作, 最少參數, 最多參數] */
 export const FUNCTIONS: Record<string, [Fn, number, number, string]> = {
-  MEAN: [(a) => { const x = nums(a); return x.length ? x.reduce((s, v) => s + v, 0) / x.length : null; }, 1, Infinity, '平均數（忽略遺漏值）'],
-  SUM: [(a) => { const x = nums(a); return x.length ? x.reduce((s, v) => s + v, 0) : null; }, 1, Infinity, '總和（忽略遺漏值）'],
-  MIN: [(a) => { const x = nums(a); return x.length ? Math.min(...x) : null; }, 1, Infinity, '最小值'],
-  MAX: [(a) => { const x = nums(a); return x.length ? Math.max(...x) : null; }, 1, Infinity, '最大值'],
-  NVALID: [(a) => a.filter((v) => v !== null).length, 1, Infinity, '有效值個數'],
-  NMISS: [(a) => a.filter((v) => v === null).length, 1, Infinity, '遺漏值個數'],
-  SQRT: [unary(Math.sqrt), 1, 1, '平方根'],
-  LN: [unary(Math.log), 1, 1, '自然對數'],
-  LOG10: [unary(Math.log10), 1, 1, '以 10 為底的對數'],
-  EXP: [unary(Math.exp), 1, 1, '指數函數'],
-  ABS: [unary(Math.abs), 1, 1, '絕對值'],
-  ROUND: [(a) => { const x = num(a[0]); const d = a.length > 1 ? num(a[1]) : 0; if (x === null || d === null) return null; const p = Math.pow(10, d); return (Math.sign(x) * Math.round(Math.abs(x) * p + 1e-9)) / p; }, 1, 2, '四捨五入（可指定小數位數）'],
-  TRUNC: [unary(Math.trunc), 1, 1, '捨去小數'],
-  IF: [(a) => { const c = truthy(a[0]); return c === null ? null : c ? a[1] : (a[2] ?? null); }, 2, 3, 'IF(條件, 成立時, 不成立時)'],
-  MISSING: [(a) => a[0] === null, 1, 1, '是否為遺漏值'],
-  YEAR: [(a) => parseDate(a[0])?.y ?? null, 1, 1, '日期的年份'],
-  MONTH: [(a) => parseDate(a[0])?.m ?? null, 1, 1, '日期的月份（1–12）'],
-  DAY: [(a) => parseDate(a[0])?.d ?? null, 1, 1, '日期的日（1–31）'],
-  WEEKDAY: [(a) => { const d = dayNumber(a[0]); return d === null ? null : ((((d + 4) % 7) + 7) % 7 || 7); }, 1, 1, '星期幾（1 = 星期一 … 7 = 星期日）'],
-  DATEDIFF: [(a) => { const x = dayNumber(a[0]), y = dayNumber(a[1]); return x === null || y === null ? null : x - y; }, 2, 2, 'DATEDIFF(較晚日期, 較早日期)：相差天數'],
-  DATE: [(a) => { const y = num(a[0]), m = num(a[1]), d = num(a[2]); if (y === null || m === null || d === null) return null; const s = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; return parseDate(s) ? s : null; }, 3, 3, 'DATE(年, 月, 日)：組成日期'],
+  MEAN: [(a) => { const x = nums(a); return x.length ? x.reduce((s, v) => s + v, 0) / x.length : null; }, 1, Infinity, 'Mean (ignoring missing values)'],
+  SUM: [(a) => { const x = nums(a); return x.length ? x.reduce((s, v) => s + v, 0) : null; }, 1, Infinity, 'Sum (ignoring missing values)'],
+  MIN: [(a) => { const x = nums(a); return x.length ? Math.min(...x) : null; }, 1, Infinity, 'Minimum'],
+  MAX: [(a) => { const x = nums(a); return x.length ? Math.max(...x) : null; }, 1, Infinity, 'Maximum'],
+  NVALID: [(a) => a.filter((v) => v !== null).length, 1, Infinity, 'Number of valid values'],
+  NMISS: [(a) => a.filter((v) => v === null).length, 1, Infinity, 'Number of missing values'],
+  SQRT: [unary(Math.sqrt), 1, 1, 'Square root'],
+  LN: [unary(Math.log), 1, 1, 'Natural logarithm'],
+  LOG10: [unary(Math.log10), 1, 1, 'Base-10 logarithm'],
+  EXP: [unary(Math.exp), 1, 1, 'Exponential function'],
+  ABS: [unary(Math.abs), 1, 1, 'Absolute value'],
+  ROUND: [(a) => { const x = num(a[0]); const d = a.length > 1 ? num(a[1]) : 0; if (x === null || d === null) return null; const p = Math.pow(10, d); return (Math.sign(x) * Math.round(Math.abs(x) * p + 1e-9)) / p; }, 1, 2, 'Round (decimal places optional)'],
+  TRUNC: [unary(Math.trunc), 1, 1, 'Truncate decimals'],
+  IF: [(a) => { const c = truthy(a[0]); return c === null ? null : c ? a[1] : (a[2] ?? null); }, 2, 3, 'IF(condition, value if true, value if false)'],
+  MISSING: [(a) => a[0] === null, 1, 1, 'Whether the value is missing'],
+  YEAR: [(a) => parseDate(a[0])?.y ?? null, 1, 1, 'Year of a date'],
+  MONTH: [(a) => parseDate(a[0])?.m ?? null, 1, 1, 'Month of a date (1–12)'],
+  DAY: [(a) => parseDate(a[0])?.d ?? null, 1, 1, 'Day of a date (1–31)'],
+  WEEKDAY: [(a) => { const d = dayNumber(a[0]); return d === null ? null : ((((d + 4) % 7) + 7) % 7 || 7); }, 1, 1, 'Day of the week (1 = Monday … 7 = Sunday)'],
+  DATEDIFF: [(a) => { const x = dayNumber(a[0]), y = dayNumber(a[1]); return x === null || y === null ? null : x - y; }, 2, 2, 'DATEDIFF(later date, earlier date): difference in days'],
+  DATE: [(a) => { const y = num(a[0]), m = num(a[1]), d = num(a[2]); if (y === null || m === null || d === null) return null; const s = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; return parseDate(s) ? s : null; }, 3, 3, 'DATE(year, month, day): build a date'],
 };
 
 class Parser {
@@ -135,7 +136,7 @@ class Parser {
 
   parse(): Node {
     const n = this.or();
-    if (this.peek().t !== 'end') throw new ExprError('算式結尾有多餘的內容');
+    if (this.peek().t !== 'end') throw new ExprError(tx('Unexpected content at the end of the expression'));
     return n;
   }
 
@@ -258,7 +259,7 @@ class Parser {
     if (t.t === 'str') return () => t.v;
     if (t.t === 'op' && t.v === '(') {
       const e = this.or();
-      if (!this.isOp(')')) throw new ExprError('缺少右括號 )');
+      if (!this.isOp(')')) throw new ExprError(tx('Missing closing parenthesis )'));
       this.i++;
       return e;
     }
@@ -266,7 +267,7 @@ class Parser {
       if (this.isOp('(') && !this.known.has(t.v)) {
         const name = t.v.toUpperCase();
         const def = FUNCTIONS[name];
-        if (!def) throw new ExprError(`不支援的函數「${t.v}」`);
+        if (!def) throw new ExprError(tx('Unsupported function “{0}”', t.v));
         this.i++;
         const args: Node[] = [];
         if (!this.isOp(')')) {
@@ -276,18 +277,18 @@ class Parser {
             args.push(this.or());
           }
         }
-        if (!this.isOp(')')) throw new ExprError(`函數 ${name} 缺少右括號 )`);
+        if (!this.isOp(')')) throw new ExprError(tx('Function {0} is missing its closing parenthesis )', name));
         this.i++;
-        if (args.length < def[1] || args.length > def[2]) throw new ExprError(`函數 ${name} 的參數個數不正確`);
+        if (args.length < def[1] || args.length > def[2]) throw new ExprError(tx('Function {0} has the wrong number of arguments', name));
         return (row) => def[0](args.map((a) => a(row)));
       }
-      if (!this.known.has(t.v)) throw new ExprError(`找不到變數「${t.v}」`);
+      if (!this.known.has(t.v)) throw new ExprError(tx('Variable “{0}” not found', t.v));
       this.vars.add(t.v);
       const name = t.v;
       return (row) => row(name);
     }
-    if (t.t === 'end') throw new ExprError('算式不完整');
-    throw new ExprError(`這裡不應出現「${(t as { v: string }).v}」`);
+    if (t.t === 'end') throw new ExprError(tx('The expression is incomplete'));
+    throw new ExprError(tx('“{0}” is not expected here', (t as { v: string }).v));
   }
 }
 
@@ -298,7 +299,7 @@ export interface Compiled {
 }
 
 export function compile(src: string, knownVars: Iterable<string>): Compiled {
-  if (!src.trim()) throw new ExprError('請輸入算式');
+  if (!src.trim()) throw new ExprError(tx('Enter an expression'));
   const p = new Parser(tokenize(src), new Set(knownVars));
   const node = p.parse();
   return { eval: node, vars: [...p.vars] };

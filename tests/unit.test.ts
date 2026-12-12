@@ -12,6 +12,7 @@ import { evalFilter, evalTransform } from '../src/data/transforms';
 import type { RTable } from '../src/engine/types';
 import { DEFAULT_FORMAT, formatNumber, sanitizeHtml, tableToHtml, toDisplay } from '../src/results/format';
 import { tr } from '../src/results/i18n';
+import { formatTick, groupColor, niceAxis, planeEquation, toUnit } from '../src/plot3d/scale';
 
 const ev = (src: string, vars: Record<string, number | string | null> = {}) => compile(src, Object.keys(vars)).eval((n) => vars[n] ?? null);
 
@@ -432,5 +433,49 @@ describe('日期函數', () => {
     expect(ev('DATE(2026, 3, 1)')).toBe('2026-03-01');
     expect(ev('YEAR(bad)')).toBeNull();
     expect(ev('DATE(2026, 2, 30)')).toBeNull();
+  });
+});
+
+describe('3D 散佈圖', () => {
+  it('座標軸刻度取整齊的間距，範圍向外擴到刻度上', () => {
+    expect(niceAxis(3, 97)).toMatchObject({ min: 0, max: 100, ticks: [0, 20, 40, 60, 80, 100], decimals: 0 });
+    expect(niceAxis(0.12, 0.88).ticks).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+    expect(niceAxis(0.12, 0.88).decimals).toBe(1);
+    expect(niceAxis(-4.2, 3.1).ticks).toEqual([-6, -4, -2, 0, 2, 4]);
+    // 所有數值相同、或不是有限值時也要有可用的範圍
+    const flat = niceAxis(5, 5);
+    expect(flat.min).toBeLessThan(5);
+    expect(flat.max).toBeGreaterThan(5);
+    expect(niceAxis(NaN, 1).ticks.length).toBeGreaterThan(1);
+    expect(niceAxis(0, 0).max).toBeGreaterThan(0);
+    const a = niceAxis(10, 50);
+    expect(toUnit(a.min, a)).toBe(-1);
+    expect(toUnit(a.max, a)).toBe(1);
+    expect(formatTick(0.30000000000000004, 1)).toBe('0.3');
+    expect(formatTick(-0.0001, 1)).toBe('0.0');
+  });
+
+  it('分組顏色與迴歸平面方程式', () => {
+    expect(groupColor(0, true)).toBe('#4477AA');
+    expect(groupColor(8, true)).toBe('#4477AA');
+    expect(groupColor(null, true)).not.toBe(groupColor(0, true));
+    expect(groupColor(3, false)).toBe(groupColor(undefined, false));
+    expect(planeEquation({ b0: 12.345, b1: -0.5, b2: 2 }, { x: 'x', y: 'y', z: 'z' })).toBe('z = 12.35 − 0.500·x + 2.00·y');
+  });
+
+  it('需要三個不同的數值變數；選項轉成圖表規格', () => {
+    const def = ANALYSIS_BY_ID.chartScatter3D;
+    expect(def.slots.slice(0, 3).every((s) => s.numericOnly && !s.optional)).toBe(true);
+    const o = defaultOptions(def);
+    expect(build(def, o).kind).toBe('incomplete');
+    o.slots = { x: ['a'], y: ['b'], z: ['a'], group: [] };
+    expect(build(def, o).kind).toBe('incomplete');
+    o.slots = { x: ['a'], y: ['b'], z: ['c'], group: ['g'] };
+    Object.assign(o.opts, { plane: true, size: 200, zlab: ' 高度 ', title: '標題' });
+    const built = build(def, o);
+    expect(built).toMatchObject({ kind: 'chart', spec: { kind: 'scatter3d', x: 'a', y: 'b', z: 'c', group: 'g', plane: true, drop: false, size: 2, zlab: '高度', title: '標題' } });
+    // 不套用 2D 圖表編輯器的外觀設定（配色、座標軸範圍等）
+    expect(def.options.some((od) => od.name === 'palette')).toBe(false);
+    expect(def.options.some((od) => od.name === 'zlab')).toBe(true);
   });
 });
